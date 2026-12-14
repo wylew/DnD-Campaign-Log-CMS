@@ -273,6 +273,18 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); co
 .check-row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text2); }
 .btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
 
+/* REVIEW / DIFF + DRAFT BANNER */
+.modal.modal-wide { width: 760px; }
+.diff-box { max-height: 340px; overflow: auto; background: var(--bg3); border: 1px solid var(--border); border-radius: var(--radius); font-family: 'Cascadia Code','Fira Code','Consolas',monospace; font-size: 12px; line-height: 1.55; }
+.diff-line { padding: 0 10px; white-space: pre-wrap; word-break: break-word; }
+.diff-add { background: rgba(129,201,149,0.14); color: var(--green); }
+.diff-del { background: rgba(242,139,130,0.14); color: var(--red); }
+.diff-ctx { color: var(--text3); }
+.diff-gap { color: var(--text3); text-align: center; background: var(--bg4); font-size: 11px; }
+.draft-banner { display: none; align-items: center; gap: 10px; padding: 7px 16px; background: #2a251a; border-bottom: 1px solid var(--amber); color: var(--amber); font-size: 13px; }
+.draft-banner.show { display: flex; }
+.draft-banner .btn { padding: 3px 10px; font-size: 12px; }
+
 /* TOAST */
 .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%) translateY(60px); background: var(--bg3); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 16px; font-size: 13px; color: var(--text); z-index: 200; transition: transform 0.25s ease, opacity 0.25s ease; opacity: 0; pointer-events: none; white-space: nowrap; }
 .toast.show { transform: translateX(-50%) translateY(0); opacity: 1; }
@@ -313,6 +325,8 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); co
   <button class="btn btn-accent" onclick="downloadMarkdown()">⬇ Download</button>
   <button class="btn" onclick="openSettings()" title="GitHub account and repositories">⚙️</button>
 </div>
+
+<div class="draft-banner" id="draftBanner"><span id="draftMsg"></span><button class="btn" onclick="restoreDraft()">Restore draft</button><button class="btn" onclick="discardDraft()">Discard</button></div>
 
 <div class="layout">
   <div class="editor-panel">
@@ -491,6 +505,23 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); co
     <div class="modal-footer">
       <button class="btn" onclick="closeDirtyModal()">Cancel</button>
       <button class="btn btn-danger" onclick="confirmDirtyNavigate()">Discard &amp; Continue</button>
+    </div>
+  </div>
+</div>
+
+<!-- REVIEW MODAL -->
+<div class="modal-overlay" id="reviewModal">
+  <div class="modal modal-wide">
+    <div class="modal-title">Review &amp; publish <span id="reviewFile" style="color:var(--text3);font-weight:400"></span></div>
+    <div id="reviewSummary" class="hint-text"></div>
+    <div class="diff-box" id="reviewDiff"></div>
+    <div class="form-group">
+      <label class="form-label">Commit message</label>
+      <input class="form-input" id="commitMsg" onkeydown="if(event.key==='Enter')confirmReview()">
+    </div>
+    <div class="modal-footer">
+      <button class="btn" onclick="closeReview()">Cancel</button>
+      <button class="btn btn-publish" id="reviewPublishBtn" onclick="confirmReview()">↑ Commit to <span id="reviewBranch">main</span></button>
     </div>
   </div>
 </div>
@@ -767,10 +798,10 @@ function activateRepo(full, defaultBranch) {
     entries = []; selectedId = null; activeFile = null; setDirty(false);
     document.getElementById('sessionNum').value = 1;
     ghSessions = []; populateSessionDropdown();
-    renderList(); renderEditForm(); renderPreview();
+    renderList(); renderEditForm(); renderPreview(); hideDraftBanner();
     updateRepoUI(); renderRepoList(); renderRepoMenu();
     const ok = await testConnection();
-    if (ok) showToast(`Switched to ${full}`, 'success');
+    if (ok) { showToast(`Switched to ${full}`, 'success'); checkDraft(); }
   });
 }
 function onRepoSettingsChange() {
@@ -871,7 +902,7 @@ async function loadSessionByName(filename) {
     const ok = parseMarkdownToEntries(md);
     if (ok) { activeFile = { name: filename, sha: f.sha }; setDirty(false); }
     syncSessionSelect();
-    if (ok) showToast(`Loaded ${filename} ✓`, 'success');
+    if (ok) { showToast(`Loaded ${filename} ✓`, 'success'); checkDraft(); }
     return ok;
   } catch(e) { showToast('Load error: ' + e.message, 'error'); return false; }
 }
@@ -901,10 +932,11 @@ async function publishToGitHub() {
     showToast('Checking GitHub…');
     const remote = await fetchRemoteFile(filename);
     if (remote.error) { showToast(remote.error, 'error'); return; }
-    if (remote.missing) { await putFile(filename, null); return; }
-    if (activeFile && activeFile.name === filename && activeFile.sha === remote.sha) { await putFile(filename, remote.sha); return; }
+    if (remote.missing) { openReview(filename, null, ''); return; }
+    const remoteText = remote.content ? decodeBase64Unicode(remote.content.replace(/\s/g, '')) : '';
+    if (activeFile && activeFile.name === filename && activeFile.sha === remote.sha) { openReview(filename, remote.sha, remoteText); return; }
     // Remote exists but we did not load that exact version
-    pendingConflict = { filename, sha: remote.sha };
+    pendingConflict = { filename, sha: remote.sha, remoteText };
     const loaded = activeFile && activeFile.name === filename;
     document.getElementById('conflictTitle').textContent = loaded ? 'Changed on GitHub since you loaded it' : `${filename} already exists`;
     document.getElementById('conflictMsg').textContent = loaded
@@ -915,16 +947,16 @@ async function publishToGitHub() {
   finally { publishing = false; }
 }
 
-async function putFile(filename, sha) {
+async function putFile(filename, sha, message) {
   const c = getGhConfig();
-  const body = { message: `${sha ? 'Update' : 'Add'} ${filename} via Cast Off CMS`, content: encodeBase64Unicode(buildMarkdown()), branch: c.branch };
+  const body = { message: message || `${sha ? 'Update' : 'Add'} ${filename} via Cast Off CMS`, content: encodeBase64Unicode(buildMarkdown()), branch: c.branch };
   if (sha) body.sha = sha;
   showToast('Publishing…');
   const r = await ghFetch(contentsUrl(c, filename), 'PUT', body);
   if (r.ok) {
     const data = await r.json();
     activeFile = { name: filename, sha: data.content.sha };
-    setDirty(false);
+    setDirty(false); clearDraft(); hideDraftBanner();
     await refreshSessionList();
     showToast(`Published ${filename} ✓`, 'success');
     return true;
@@ -940,16 +972,107 @@ async function putFile(filename, sha) {
 function closeConflict() { pendingConflict = null; document.getElementById('conflictModal').classList.remove('open'); }
 async function conflictOverwrite() {
   const p = pendingConflict; closeConflict(); if (!p) return;
-  publishing = true;
-  try { await putFile(p.filename, p.sha); } catch(e) { showToast('Publish error: ' + e.message, 'error'); } finally { publishing = false; }
+  openReview(p.filename, p.sha, p.remoteText);
 }
 function conflictDownload() { downloadMarkdown(); }
 async function conflictReload() { const p = pendingConflict; closeConflict(); if (p) await loadSessionByName(p.filename); }
+
+// ─── REVIEW (diff + commit message) ──────────────────────────────────────────
+let pendingReview = null;
+function lineDiff(a, b) {
+  const A = a.split('\n'), B = b.split('\n');
+  // trim common head/tail, then LCS on the middle (session files are small)
+  let h = 0; while (h < A.length && h < B.length && A[h] === B[h]) h++;
+  let t = 0; while (t < A.length - h && t < B.length - h && A[A.length-1-t] === B[B.length-1-t]) t++;
+  const a2 = A.slice(h, A.length - t), b2 = B.slice(h, B.length - t);
+  const out = A.slice(0, h).map(x => ['=', x]);
+  if (a2.length * b2.length > 4e6) { a2.forEach(x => out.push(['-', x])); b2.forEach(x => out.push(['+', x])); }
+  else {
+    const dp = Array.from({ length: a2.length + 1 }, () => new Uint32Array(b2.length + 1));
+    for (let i = a2.length - 1; i >= 0; i--) for (let j = b2.length - 1; j >= 0; j--)
+      dp[i][j] = a2[i] === b2[j] ? dp[i+1][j+1] + 1 : Math.max(dp[i+1][j], dp[i][j+1]);
+    let i = 0, j = 0;
+    while (i < a2.length && j < b2.length) {
+      if (a2[i] === b2[j]) { out.push(['=', a2[i]]); i++; j++; }
+      else if (dp[i+1][j] >= dp[i][j+1]) out.push(['-', a2[i++]]); else out.push(['+', b2[j++]]);
+    }
+    while (i < a2.length) out.push(['-', a2[i++]]);
+    while (j < b2.length) out.push(['+', b2[j++]]);
+  }
+  return out.concat(A.slice(A.length - t).map(x => ['=', x]));
+}
+function openReview(filename, sha, remoteText) {
+  const c = getGhConfig();
+  const mine = buildMarkdown();
+  const d = lineDiff((remoteText || '').replace(/\r\n/g, '\n'), mine.replace(/\r\n/g, '\n'));
+  const adds = d.filter(x => x[0] === '+').length, dels = d.filter(x => x[0] === '-').length;
+  let html = '';
+  if (!sha) html = d.map(x => `<div class="diff-line diff-add">+ ${esc(x[1])}</div>`).join('');
+  else {
+    // show changed lines with 2 lines of context; collapse the rest
+    const show = new Array(d.length).fill(false);
+    d.forEach((x, i) => { if (x[0] !== '=') for (let k = Math.max(0, i - 2); k <= Math.min(d.length - 1, i + 2); k++) show[k] = true; });
+    let gap = false;
+    d.forEach((x, i) => {
+      if (!show[i]) { if (!gap) { html += '<div class="diff-line diff-gap">⋯ unchanged ⋯</div>'; gap = true; } return; }
+      gap = false;
+      html += `<div class="diff-line ${x[0]==='+'?'diff-add':x[0]==='-'?'diff-del':'diff-ctx'}">${x[0]==='='?'  ':x[0]+' '}${esc(x[1])}</div>`;
+    });
+  }
+  const none = sha && !adds && !dels;
+  document.getElementById('reviewDiff').innerHTML = none ? '<div class="diff-line diff-ctx">No changes — the file on GitHub already matches.</div>' : html;
+  document.getElementById('reviewSummary').textContent = !sha ? `New file in ${c.full}: ${d.length} lines` : `${adds} line(s) added, ${dels} removed`;
+  document.getElementById('reviewFile').textContent = `${c.sessionsPath}/${filename}`;
+  document.getElementById('reviewBranch').textContent = c.branch;
+  document.getElementById('commitMsg').value = `${sha ? 'Update' : 'Add'} ${filename} via Cast Off CMS`;
+  pendingReview = { filename, sha };
+  document.getElementById('reviewModal').classList.add('open');
+  setTimeout(() => { const i = document.getElementById('commitMsg'); i.focus(); i.select(); }, 50);
+}
+function closeReview() { pendingReview = null; document.getElementById('reviewModal').classList.remove('open'); }
+async function confirmReview() {
+  const p = pendingReview; if (!p || publishing) return;
+  const msg = document.getElementById('commitMsg').value.trim() || `Update ${p.filename} via Cast Off CMS`;
+  closeReview();
+  publishing = true;
+  try { await putFile(p.filename, p.sha, msg); } catch(e) { showToast('Publish error: ' + e.message, 'error'); } finally { publishing = false; }
+}
+
+// ─── DRAFT AUTOSAVE ──────────────────────────────────────────────────────────
+let draftTimer = null;
+function draftKey() { return `gh_draft:${activeRepoName()}:${targetFilename()}`; }
+function scheduleDraftSave() {
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(() => {
+    if (!isDirty || !activeRepoName()) return;
+    try { localStorage.setItem(draftKey(), JSON.stringify({ t: Date.now(), entries })); } catch(e) {}
+  }, 800);
+}
+function clearDraft() { clearTimeout(draftTimer); try { localStorage.removeItem(draftKey()); } catch(e) {} }
+function hideDraftBanner() { document.getElementById('draftBanner').classList.remove('show'); }
+function checkDraft() {
+  hideDraftBanner();
+  if (!activeRepoName()) return;
+  let d = null; try { d = JSON.parse(localStorage.getItem(draftKey()) || 'null'); } catch(e) {}
+  if (!d || !Array.isArray(d.entries) || !d.entries.length) return;
+  if (JSON.stringify(d.entries) === JSON.stringify(entries)) { clearDraft(); return; }
+  document.getElementById('draftMsg').textContent = `Unpublished draft of ${targetFilename()} from ${new Date(d.t).toLocaleString()} found on this device.`;
+  document.getElementById('draftBanner').classList.add('show');
+}
+function restoreDraft() {
+  let d = null; try { d = JSON.parse(localStorage.getItem(draftKey()) || 'null'); } catch(e) {}
+  if (!d) return;
+  entries = d.entries; selectedId = entries[0] ? entries[0].id : null;
+  hideDraftBanner(); renderList(); renderEditForm(); renderPreview(); setDirty(true);
+  showToast('Draft restored', 'success');
+}
+function discardDraft() { clearDraft(); hideDraftBanner(); }
 
 // ─── DIRTY STATE ─────────────────────────────────────────────────────────────
 function setDirty(val) {
   isDirty = val;
   document.getElementById('dirtyIndicator').style.display = val ? 'inline' : 'none';
+  if (val) scheduleDraftSave();
 }
 // Run `action` now, or after the user confirms discarding unpublished edits.
 function guardDirty(action, onCancel) {
@@ -968,7 +1091,7 @@ function closeDirtyModal() {
 async function confirmDirtyNavigate() {
   const p = pendingAction; pendingAction = null;
   document.getElementById('dirtyModal').classList.remove('open');
-  if (p) { setDirty(false); await p.action(); }
+  if (p) { clearDraft(); setDirty(false); await p.action(); }
 }
 window.addEventListener('beforeunload', e => { if (isDirty && entries.length) { e.preventDefault(); e.returnValue = ''; } });
 
@@ -1381,7 +1504,7 @@ function closeNewSessionModal() { document.getElementById('newSessionModal').cla
 function confirmNewSession() {
   document.getElementById('sessionNum').value = parseInt(document.getElementById('nsNewNum').value)||1; syncSessionSelect();
   entries=[]; selectedId=null; activeFile=null;
-  setDirty(false); closeNewSessionModal(); renderList(); renderEditForm(); renderPreview();
+  setDirty(false); closeNewSessionModal(); renderList(); renderEditForm(); renderPreview(); checkDraft();
 }
 function deleteEntry(id,e) { e.stopPropagation(); entryToDelete=id; document.getElementById('deleteEntryModal').classList.add('open'); }
 function closeDeleteModal() { entryToDelete=null; document.getElementById('deleteEntryModal').classList.remove('open'); }
@@ -1656,7 +1779,7 @@ function init() {
     updateConnUI('disconnected','Not signed in');
   }
   // Demo entries only when nothing is connected, so sample data can never be mistaken for a real session
-  if (getToken() && activeRepoName()) { renderList(); renderEditForm(); renderPreview(); return; }
+  if (getToken() && activeRepoName()) { renderList(); renderEditForm(); renderPreview(); checkDraft(); return; }
 
   entries = [
     { id:uid(), type:'recap', date:'Jan 03, 2026', title:'Setting Sail to learn of our Bounties',
