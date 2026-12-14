@@ -255,6 +255,24 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); co
 .cheatsheet-content h4:first-child { margin-top: 0; }
 .cheatsheet-content pre { background: var(--bg4); padding: 8px 10px; border-radius: var(--radius); font-family: 'Cascadia Code','Fira Code','Consolas',monospace; color: var(--accent2); margin-bottom: 6px; border: 1px solid var(--border); font-size: 12px; white-space: pre-wrap; }
 
+
+/* REPO SWITCHER + PICKER */
+.repo-wrap { position: relative; }
+.repo-btn { max-width: 230px; overflow: hidden; text-overflow: ellipsis; }
+.repo-menu { position: absolute; top: calc(100% + 6px); left: 0; min-width: 270px; background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: 0 8px 24px rgba(0,0,0,0.5); z-index: 90; display: none; flex-direction: column; padding: 6px; }
+.repo-menu.open { display: flex; }
+.repo-menu-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.8px; color: var(--text3); padding: 6px 8px 3px; }
+.repo-item { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: var(--radius); cursor: pointer; font-size: 13px; color: var(--text); }
+.repo-item:hover { background: var(--bg4); }
+.repo-item.active { color: var(--accent); }
+.repo-item .repo-meta { margin-left: auto; font-size: 10px; color: var(--text3); }
+.repo-list { max-height: 260px; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg3); }
+.repo-list .repo-item { border-bottom: 1px solid var(--border); border-radius: 0; }
+.repo-list .repo-item:last-child { border-bottom: none; }
+.badge-campaign { font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 4px; background: #1f2a1f; color: var(--green); text-transform: uppercase; letter-spacing: 0.4px; }
+.check-row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text2); }
+.btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
+
 /* TOAST */
 .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%) translateY(60px); background: var(--bg3); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 16px; font-size: 13px; color: var(--text); z-index: 200; transition: transform 0.25s ease, opacity 0.25s ease; opacity: 0; pointer-events: none; white-space: nowrap; }
 .toast.show { transform: translateX(-50%) translateY(0); opacity: 1; }
@@ -267,12 +285,17 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); co
 <div class="topbar">
   <div class="topbar-title"><span>⚓</span> Cast Off CMS</div>
 
-  <div class="session-selector" style="margin-left:12px;">
+  <div class="repo-wrap" style="margin-left:12px;">
+    <button class="btn repo-btn" id="repoBtn" onclick="toggleRepoMenu(event)" title="Switch campaign repository">📚 <span id="repoBtnLabel">Choose campaign…</span> ▾</button>
+    <div class="repo-menu" id="repoMenu"></div>
+  </div>
+
+  <div class="session-selector" style="margin-left:8px;">
     <label>Session</label>
-    <select class="session-select" id="sessionSelect" onchange="onSessionSelectChange(this.value)">
+    <select class="session-select" id="sessionSelect" onchange="onSessionSelectChange(this.value)" title="Sessions found in this repository">
       <option value="__manual__">Manual #</option>
     </select>
-    <input type="number" id="sessionNum" value="1" min="1" style="background:var(--bg4);border:1px solid var(--border);color:var(--text);border-radius:var(--radius);padding:4px 7px;font-size:13px;width:56px;">
+    <input type="number" id="sessionNum" value="1" min="1" oninput="onSessionNumInput()" title="Session number (file: session-N.md)" style="background:var(--bg4);border:1px solid var(--border);color:var(--text);border-radius:var(--radius);padding:4px 7px;font-size:13px;width:56px;">
   </div>
 
   <div class="topbar-spacer"></div>
@@ -288,8 +311,7 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); co
   <button class="btn btn-accent" onclick="document.getElementById('importFile').click()">📂 Import</button>
   <input type="file" id="importFile" accept=".md" style="display:none" onchange="handleImport(event)">
   <button class="btn btn-accent" onclick="downloadMarkdown()">⬇ Download</button>
-  <button class="btn" onclick="toggleCheatsheet()" title="Markdown reference">💡</button>
-  <button class="btn" onclick="openSettings()" title="GitHub settings">⚙️</button>
+  <button class="btn" onclick="openSettings()" title="GitHub account and repositories">⚙️</button>
 </div>
 
 <div class="layout">
@@ -334,45 +356,55 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); co
 <!-- SETTINGS DRAWER -->
 <div class="settings-drawer" id="settingsDrawer">
   <div class="drawer-header">
-    <h3>⚙️ GitHub Settings</h3>
+    <h3>⚙️ GitHub &amp; Campaigns</h3>
     <button class="drawer-close" onclick="closeSettings()">✕</button>
   </div>
   <div class="drawer-body">
     <div class="drawer-section">
-      <div class="drawer-section-title">Connection Status</div>
+      <div class="drawer-section-title">Account</div>
       <div class="conn-status-row">
         <div class="conn-dot disconnected" id="drawerConnDot"></div>
         <span id="drawerConnLabel">Not configured</span>
       </div>
-      <button class="btn" onclick="testConnection()" style="align-self:flex-start;">Test Connection</button>
+      <div id="authSignedOut">
+        <div class="form-group">
+          <label class="form-label">Fine-grained personal access token</label>
+          <input class="form-input" id="ghToken" type="password" placeholder="github_pat_…" autocomplete="off" onkeydown="if(event.key==='Enter')signIn()">
+        </div>
+        <label class="check-row" style="margin-top:8px"><input type="checkbox" id="ghRemember"> Remember on this device</label>
+        <div class="btn-row" style="margin-top:10px"><button class="btn btn-accent" onclick="signIn()">Sign in</button></div>
+        <p class="hint-text" style="margin-top:10px"><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Create a token</a> → Repository access: <strong>Only select repositories</strong> (your campaign repos) → Permissions: <strong>Contents: Read and write</strong>. Classic tokens with <code>repo</code> scope also work. By default the token lives in this tab only (sessionStorage) and is cleared when you close it; it is sent only to api.github.com.</p>
+      </div>
+      <div id="authSignedIn" style="display:none">
+        <div style="font-size:13px;color:var(--text)">Signed in as <strong id="ghUserLabel">@…</strong></div>
+        <div class="btn-row" style="margin-top:10px"><button class="btn" onclick="signOut()">Sign out</button></div>
+      </div>
     </div>
     <div class="drawer-section">
-      <div class="drawer-section-title">Repository</div>
-      <div class="form-group">
-        <label class="form-label">Owner (GitHub username)</label>
-        <input class="form-input" id="ghOwner" placeholder="e.g. wylew" oninput="saveGhSettings()">
-      </div>
-      <div class="form-group">
-        <label class="form-label">Repository Name</label>
-        <input class="form-input" id="ghRepo" placeholder="e.g. Cast-Off" oninput="saveGhSettings()">
-      </div>
+      <div class="drawer-section-title">Campaign repository</div>
+      <div id="activeRepoInfo" class="hint-text">No repository selected.</div>
       <div class="form-group">
         <label class="form-label">Branch</label>
-        <input class="form-input" id="ghBranch" placeholder="main" oninput="saveGhSettings()">
+        <input class="form-input" id="ghBranch" placeholder="main" onchange="onRepoSettingsChange()">
       </div>
-    </div>
-    <div class="drawer-section">
-      <div class="drawer-section-title">Authentication</div>
       <div class="form-group">
-        <label class="form-label">Personal Access Token</label>
-        <input class="form-input" id="ghToken" type="password" placeholder="ghp_..." oninput="saveGhSettings()">
+        <label class="form-label">Sessions folder</label>
+        <input class="form-input" id="ghSessionsPath" placeholder="sessions" onchange="onRepoSettingsChange()">
       </div>
-      <p class="hint-text">Token needs <strong>repo</strong> scope. Generate at GitHub → Settings → Developer settings → Personal access tokens. Stored in localStorage only — never leaves your browser.</p>
+      <p class="hint-text" id="sessionListStatus">Select a repository to list its sessions.</p>
+      <div class="btn-row"><button class="btn" onclick="testConnection()">↻ Reconnect / refresh sessions</button></div>
     </div>
     <div class="drawer-section">
-      <div class="drawer-section-title">Sessions</div>
-      <button class="btn" onclick="refreshSessionList()" style="align-self:flex-start;">↻ Refresh Session List</button>
-      <p class="hint-text" id="sessionListStatus">Connect to GitHub to load your sessions list.</p>
+      <div class="drawer-section-title">Your repositories</div>
+      <input class="form-input" id="repoSearch" placeholder="Filter repositories…" oninput="renderRepoList()">
+      <div class="repo-list" id="repoList"><div class="hint-text" style="padding:10px">Sign in to see your repositories.</div></div>
+      <div class="form-group">
+        <label class="form-label">Or enter any repository you can write to</label>
+        <div style="display:flex;gap:6px">
+          <input class="form-input" id="repoManual" placeholder="owner/repo" onkeydown="if(event.key==='Enter')useManualRepo()">
+          <button class="btn" onclick="useManualRepo()">Use</button>
+        </div>
+      </div>
     </div>
   </div>
 </div>
@@ -455,10 +487,24 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); co
 <div class="modal-overlay" id="dirtyModal">
   <div class="modal">
     <div class="modal-title">⚠️ Unpublished Changes</div>
-    <p style="font-size:13px;color:var(--text2);line-height:1.6;">You have unpublished changes. Loading a new session will discard them. Continue?</p>
+    <p style="font-size:13px;color:var(--text2);line-height:1.6;">You have unpublished changes in the editor. Continuing will discard them. Continue?</p>
     <div class="modal-footer">
       <button class="btn" onclick="closeDirtyModal()">Cancel</button>
-      <button class="btn btn-danger" onclick="confirmDirtyNavigate()">Discard &amp; Load</button>
+      <button class="btn btn-danger" onclick="confirmDirtyNavigate()">Discard &amp; Continue</button>
+    </div>
+  </div>
+</div>
+
+<!-- CONFLICT MODAL -->
+<div class="modal-overlay" id="conflictModal">
+  <div class="modal">
+    <div class="modal-title">⚠️ <span id="conflictTitle">File changed on GitHub</span></div>
+    <p style="font-size:13px;color:var(--text2);line-height:1.6;" id="conflictMsg"></p>
+    <div class="modal-footer" style="flex-wrap:wrap">
+      <button class="btn" onclick="closeConflict()">Cancel</button>
+      <button class="btn" onclick="conflictDownload()">⬇ Download mine</button>
+      <button class="btn" onclick="conflictReload()">Load theirs</button>
+      <button class="btn btn-danger" onclick="conflictOverwrite()">Overwrite</button>
     </div>
   </div>
 </div>
@@ -473,161 +519,361 @@ let selectedId = null;
 let dragSrcIndex = null;
 let activeTab = 'rendered';
 let entryToDelete = null;
-let currentFileSha = null;
+let activeFile = null;        // { name, sha } of the remote file the editor content was loaded from / last published to
 let isDirty = false;
-let pendingSessionLoad = null;
+let pendingAction = null;     // action waiting behind the "unpublished changes" modal
 let ghSessions = [];
+let ghUser = null;            // login of the signed-in user
+let allRepos = [];
+let repoProbe = {};           // full_name -> true/false (has a sessions folder with session-N.md)
+let pendingConflict = null;
 
-// ─── GITHUB SETTINGS ─────────────────────────────────────────────────────────
-function loadGhSettings() {
-  document.getElementById('ghOwner').value = localStorage.getItem('gh_owner') || '';
-  document.getElementById('ghRepo').value = localStorage.getItem('gh_repo') || '';
-  document.getElementById('ghBranch').value = localStorage.getItem('gh_branch') || 'main';
-  document.getElementById('ghToken').value = localStorage.getItem('gh_token') || '';
+// ─── STORAGE HELPERS ─────────────────────────────────────────────────────────
+function lsGet(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch(e) { return d; } }
+function lsSet(k, v) { try { localStorage.setItem(k, v); } catch(e) {} }
+function lsJson(k, d) { try { return JSON.parse(lsGet(k, '')) || d; } catch(e) { return d; } }
+function getToken() {
+  try { return sessionStorage.getItem('gh_token') || localStorage.getItem('gh_token') || ''; } catch(e) { return ''; }
 }
-function saveGhSettings() {
-  localStorage.setItem('gh_owner', document.getElementById('ghOwner').value.trim());
-  localStorage.setItem('gh_repo', document.getElementById('ghRepo').value.trim());
-  localStorage.setItem('gh_branch', document.getElementById('ghBranch').value.trim() || 'main');
-  localStorage.setItem('gh_token', document.getElementById('ghToken').value.trim());
-  updateConnUI('disconnected', 'Settings saved');
+function storeToken(t, remember) {
+  try {
+    sessionStorage.removeItem('gh_token'); localStorage.removeItem('gh_token');
+    if (!t) return;
+    (remember ? localStorage : sessionStorage).setItem('gh_token', t);
+  } catch(e) {}
 }
+function activeRepoName() { return lsGet('gh_active_repo', ''); }
+function repoSettings(full) {
+  const all = lsJson('gh_repo_settings', {});
+  return Object.assign({ branch: 'main', sessionsPath: 'sessions' }, all[full] || {});
+}
+function saveRepoSettings(full, patch) {
+  const all = lsJson('gh_repo_settings', {});
+  all[full] = Object.assign({ branch: 'main', sessionsPath: 'sessions' }, all[full] || {}, patch);
+  lsSet('gh_repo_settings', JSON.stringify(all));
+}
+function migrateOldSettings() {
+  // Older versions stored owner/repo/branch/token separately in localStorage
+  const o = lsGet('gh_owner', ''), r = lsGet('gh_repo', '');
+  if (o && r && !activeRepoName()) {
+    const full = `${o}/${r}`;
+    lsSet('gh_active_repo', full);
+    saveRepoSettings(full, { branch: lsGet('gh_branch', 'main') || 'main' });
+    pushRecent(full);
+  }
+  try { localStorage.removeItem('gh_owner'); localStorage.removeItem('gh_repo'); localStorage.removeItem('gh_branch'); } catch(e) {}
+}
+function pushRecent(full) {
+  const rec = lsJson('gh_recent_repos', []).filter(x => x !== full);
+  rec.unshift(full);
+  lsSet('gh_recent_repos', JSON.stringify(rec.slice(0, 8)));
+}
+
 function getGhConfig() {
-  return {
-    owner: localStorage.getItem('gh_owner') || '',
-    repo: localStorage.getItem('gh_repo') || '',
-    branch: localStorage.getItem('gh_branch') || 'main',
-    token: localStorage.getItem('gh_token') || ''
-  };
+  const full = activeRepoName();
+  const [owner, repo] = full.split('/');
+  const st = repoSettings(full);
+  return { owner: owner || '', repo: repo || '', full, branch: st.branch || 'main',
+           sessionsPath: (st.sessionsPath || 'sessions').replace(/^\/+|\/+$/g, ''), token: getToken() };
 }
-function isGhConfigured() {
-  const c = getGhConfig();
-  return c.owner && c.repo && c.token;
+function isGhConfigured() { const c = getGhConfig(); return !!(c.owner && c.repo && c.token); }
+function contentsUrl(c, filename) {
+  const base = `https://api.github.com/repos/${c.owner}/${c.repo}/contents`;
+  const dir = c.sessionsPath ? c.sessionsPath.split('/').map(encodeURIComponent).join('/') : '';
+  const path = [dir, filename ? encodeURIComponent(filename) : ''].filter(Boolean).join('/');
+  return `${base}/${path}`;
 }
+
 function updateConnUI(state, label) {
-  ['connDot','drawerConnDot'].forEach(id => {
-    const el = document.getElementById(id);
-    el.className = 'conn-dot ' + state;
-  });
+  ['connDot','drawerConnDot'].forEach(id => { const el = document.getElementById(id); if (el) el.className = 'conn-dot ' + state; });
   document.getElementById('connLabel').textContent = label;
   document.getElementById('drawerConnLabel').textContent = label;
   const connected = state === 'connected';
   document.getElementById('loadBtn').disabled = !connected;
   document.getElementById('publishBtn').disabled = !connected;
 }
+function updateRepoUI() {
+  const c = getGhConfig();
+  document.getElementById('repoBtnLabel').textContent = c.full || 'Choose campaign…';
+  document.getElementById('activeRepoInfo').innerHTML = c.full
+    ? `Editing <strong>${esc(c.full)}</strong>`
+    : 'No repository selected. Pick one below.';
+  document.getElementById('ghBranch').value = c.full ? c.branch : '';
+  document.getElementById('ghSessionsPath').value = c.full ? c.sessionsPath : '';
+  document.getElementById('authSignedIn').style.display = ghUser ? '' : 'none';
+  document.getElementById('authSignedOut').style.display = ghUser ? 'none' : '';
+  if (ghUser) document.getElementById('ghUserLabel').textContent = '@' + ghUser;
+}
+function esc(s) { return String(s).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch])); }
+
+// ─── GITHUB API ──────────────────────────────────────────────────────────────
+async function ghFetch(url, method, body, tokenOverride) {
+  const token = tokenOverride || getToken();
+  const opts = { method: method || 'GET', cache: 'no-store',
+    headers: { 'Authorization': `Bearer ${token}`, 'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' } };
+  if (body) { opts.body = JSON.stringify(body); opts.headers['Content-Type'] = 'application/json'; }
+  return fetch(url, opts);
+}
+async function ghErrorMessage(r) {
+  let detail = '';
+  try { const j = await r.clone().json(); detail = j.message || ''; } catch(e) {}
+  if (r.status === 401) return 'GitHub rejected the token (expired or revoked). Sign in again.';
+  if (r.status === 403) return /rate limit/i.test(detail) ? 'GitHub rate limit reached — try again shortly.' : 'No permission. The token needs “Contents: Read and write” on this repository.';
+  if (r.status === 404) return 'Not found, or the token has no access to it.';
+  if (r.status === 409) return 'The file changed on GitHub while you were editing.';
+  if (r.status === 422) return 'GitHub refused the update (' + (detail || 'invalid request') + ').';
+  return detail || `GitHub error ${r.status}`;
+}
+
+async function signIn() {
+  const t = document.getElementById('ghToken').value.trim();
+  if (!t) { showToast('Paste a token first', 'error'); return; }
+  updateConnUI('loading', 'Signing in…');
+  try {
+    const r = await ghFetch('https://api.github.com/user', 'GET', null, t);
+    if (!r.ok) { updateConnUI('disconnected', 'Sign-in failed'); showToast(await ghErrorMessage(r), 'error'); return; }
+    const u = await r.json();
+    storeToken(t, document.getElementById('ghRemember').checked);
+    document.getElementById('ghToken').value = '';
+    ghUser = u.login;
+    updateRepoUI();
+    showToast(`Signed in as @${u.login} ✓`, 'success');
+    loadRepos();
+    if (activeRepoName()) testConnection(); else updateConnUI('disconnected', 'Pick a repository');
+  } catch(e) { updateConnUI('disconnected', 'Network error'); showToast('Network error', 'error'); }
+}
+function signOut() {
+  storeToken('', false);
+  ghUser = null; allRepos = []; repoProbe = {}; ghSessions = [];
+  populateSessionDropdown();
+  updateConnUI('disconnected', 'Signed out');
+  updateRepoUI(); renderRepoList(); renderRepoMenu();
+  showToast('Signed out');
+}
+async function validateStoredToken() {
+  if (!getToken()) return;
+  try {
+    const r = await ghFetch('https://api.github.com/user', 'GET');
+    if (r.ok) { ghUser = (await r.json()).login; updateRepoUI(); loadRepos(); }
+    else if (r.status === 401) { storeToken('', false); updateConnUI('disconnected', 'Token expired'); }
+  } catch(e) {}
+}
 
 async function testConnection() {
-  if (!isGhConfigured()) { updateConnUI('disconnected','Not configured'); return; }
-  updateConnUI('loading', 'Testing…');
+  if (!getToken()) { updateConnUI('disconnected', 'Not signed in'); return false; }
+  if (!activeRepoName()) { updateConnUI('disconnected', 'Pick a repository'); return false; }
+  updateConnUI('loading', 'Connecting…');
   const c = getGhConfig();
   try {
     const r = await ghFetch(`https://api.github.com/repos/${c.owner}/${c.repo}`, 'GET');
     if (r.ok) {
-      updateConnUI('connected', `${c.owner}/${c.repo}`);
-      showToast('Connected ✓', 'success');
+      const info = await r.json();
+      if (info.permissions && info.permissions.push === false) { updateConnUI('disconnected', 'Read-only access'); showToast('You only have read access to this repo', 'error'); return false; }
+      updateConnUI('connected', c.full);
       await refreshSessionList();
-    } else {
-      updateConnUI('disconnected', 'Auth failed');
-      showToast('Connection failed — check token', 'error');
+      return true;
     }
-  } catch(e) {
-    updateConnUI('disconnected', 'Network error');
-    showToast('Network error', 'error');
-  }
+    updateConnUI('disconnected', r.status === 401 ? 'Token rejected' : 'No access');
+    showToast(await ghErrorMessage(r), 'error');
+  } catch(e) { updateConnUI('disconnected', 'Network error'); showToast('Network error', 'error'); }
+  return false;
 }
 
-async function ghFetch(url, method, body) {
-  const c = getGhConfig();
-  const opts = { method, headers: { 'Authorization': `Bearer ${c.token}`, 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json' } };
-  if (body) opts.body = JSON.stringify(body);
-  return fetch(url, opts);
+// ─── REPO PICKER / CAMPAIGN SWITCHER ─────────────────────────────────────────
+async function loadRepos() {
+  const list = [];
+  try {
+    for (let page = 1; page <= 5; page++) {
+      const r = await ghFetch(`https://api.github.com/user/repos?per_page=100&page=${page}&sort=pushed&affiliation=owner,collaborator,organization_member`, 'GET');
+      if (!r.ok) break;
+      const batch = await r.json();
+      list.push(...batch);
+      if (batch.length < 100) break;
+    }
+  } catch(e) {}
+  allRepos = list.filter(r => !r.archived && (!r.permissions || r.permissions.push))
+    .map(r => ({ full: r.full_name, branch: r.default_branch, pushed: r.pushed_at, priv: r.private }));
+  renderRepoList(); renderRepoMenu();
+  probeRepos(allRepos.slice(0, 30));
+}
+async function probeRepos(repos) {
+  const queue = repos.filter(r => !(r.full in repoProbe));
+  async function worker() {
+    while (queue.length) {
+      const r = queue.shift();
+      try {
+        const res = await ghFetch(`https://api.github.com/repos/${r.full}/contents/${encodeURIComponent(repoSettings(r.full).sessionsPath || 'sessions')}`, 'GET');
+        if (res.ok) { const files = await res.json(); repoProbe[r.full] = Array.isArray(files) && files.some(f => /^session-\d+\.md$/.test(f.name)); }
+        else repoProbe[r.full] = false;
+      } catch(e) { repoProbe[r.full] = false; }
+    }
+  }
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  renderRepoList(); renderRepoMenu();
+}
+function repoRowHtml(full, branch, priv) {
+  const act = full === activeRepoName() ? ' active' : '';
+  const badge = repoProbe[full] ? '<span class="badge-campaign">campaign</span>' : '';
+  return `<div class="repo-item${act}" data-repo="${esc(full)}" data-branch="${esc(branch || '')}">${priv ? '🔒' : '📁'} <span>${esc(full)}</span><span class="repo-meta">${badge}</span></div>`;
+}
+function renderRepoList() {
+  const el = document.getElementById('repoList');
+  if (!ghUser) { el.innerHTML = '<div class="hint-text" style="padding:10px">Sign in to see your repositories.</div>'; return; }
+  const q = (document.getElementById('repoSearch').value || '').trim().toLowerCase();
+  let rows = allRepos.filter(r => !q || r.full.toLowerCase().includes(q));
+  rows = rows.map((r, i) => ({ r, i })).sort((a, b) => (repoProbe[b.r.full] ? 1 : 0) - (repoProbe[a.r.full] ? 1 : 0) || a.i - b.i).map(x => x.r);
+  el.innerHTML = rows.length ? rows.map(r => repoRowHtml(r.full, r.branch, r.priv)).join('') : '<div class="hint-text" style="padding:10px">No matching repositories.</div>';
+}
+function renderRepoMenu() {
+  const m = document.getElementById('repoMenu');
+  const rec = lsJson('gh_recent_repos', []);
+  let html = '';
+  if (rec.length) html += '<div class="repo-menu-label">Recent campaigns</div>' + rec.map(f => repoRowHtml(f, '', false)).join('');
+  html += '<div class="repo-menu-label">Other</div><div class="repo-item" data-action="browse">🔎 Browse repositories…</div>';
+  m.innerHTML = html;
+}
+function toggleRepoMenu(e) {
+  e.stopPropagation();
+  const m = document.getElementById('repoMenu');
+  if (!m.classList.contains('open')) renderRepoMenu();
+  m.classList.toggle('open');
+}
+function onRepoItemClick(e) {
+  const item = e.target.closest('.repo-item'); if (!item) return;
+  document.getElementById('repoMenu').classList.remove('open');
+  if (item.dataset.action === 'browse') { openSettings(); setTimeout(() => document.getElementById('repoSearch').focus(), 300); return; }
+  activateRepo(item.dataset.repo, item.dataset.branch || null);
+}
+async function useManualRepo() {
+  const v = document.getElementById('repoManual').value.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, '').replace(/\/+$/, '');
+  if (!/^[\w.-]+\/[\w.-]+$/.test(v)) { showToast('Use the form owner/repo', 'error'); return; }
+  if (!getToken()) { showToast('Sign in first', 'error'); return; }
+  try {
+    const r = await ghFetch(`https://api.github.com/repos/${v}`, 'GET');
+    if (!r.ok) { showToast(await ghErrorMessage(r), 'error'); return; }
+    const info = await r.json();
+    document.getElementById('repoManual').value = '';
+    activateRepo(info.full_name, info.default_branch);
+  } catch(e) { showToast('Network error', 'error'); }
+}
+
+function activateRepo(full, defaultBranch) {
+  if (!full) return;
+  guardDirty(async () => {
+    const known = lsJson('gh_repo_settings', {})[full];
+    if (!known) saveRepoSettings(full, { branch: defaultBranch || 'main' });
+    lsSet('gh_active_repo', full);
+    pushRecent(full);
+    entries = []; selectedId = null; activeFile = null; setDirty(false);
+    document.getElementById('sessionNum').value = 1;
+    ghSessions = []; populateSessionDropdown();
+    renderList(); renderEditForm(); renderPreview();
+    updateRepoUI(); renderRepoList(); renderRepoMenu();
+    const ok = await testConnection();
+    if (ok) showToast(`Switched to ${full}`, 'success');
+  });
+}
+function onRepoSettingsChange() {
+  const full = activeRepoName(); if (!full) return;
+  saveRepoSettings(full, {
+    branch: document.getElementById('ghBranch').value.trim() || 'main',
+    sessionsPath: document.getElementById('ghSessionsPath').value.trim().replace(/^\/+|\/+$/g, '') || 'sessions'
+  });
+  updateRepoUI();
+  testConnection();
 }
 
 // ─── SESSION LIST ─────────────────────────────────────────────────────────────
 async function refreshSessionList() {
   if (!isGhConfigured()) return;
   const c = getGhConfig();
-  document.getElementById('sessionListStatus').textContent = 'Loading…';
+  const status = document.getElementById('sessionListStatus');
+  status.textContent = 'Loading…';
   try {
-    const r = await ghFetch(`https://api.github.com/repos/${c.owner}/${c.repo}/contents/sessions?ref=${c.branch}`, 'GET');
-    if (!r.ok) { document.getElementById('sessionListStatus').textContent = 'Could not load sessions/'; return; }
+    const r = await ghFetch(`${contentsUrl(c)}?ref=${encodeURIComponent(c.branch)}`, 'GET');
+    if (r.status === 404) {
+      ghSessions = []; populateSessionDropdown();
+      status.textContent = `No “${c.sessionsPath}/” folder on branch ${c.branch}. Publishing a session will create it — or adjust the folder name above.`;
+      return;
+    }
+    if (!r.ok) { status.textContent = await ghErrorMessage(r); return; }
     const files = await r.json();
-    ghSessions = files.filter(f => f.name.match(/^session-\d+\.md$/)).sort((a,b) => {
-      const na = parseInt(a.name.match(/\d+/)[0]);
-      const nb = parseInt(b.name.match(/\d+/)[0]);
-      return na - nb;
-    });
+    ghSessions = (Array.isArray(files) ? files : []).filter(f => /^session-\d+\.md$/.test(f.name))
+      .sort((a, b) => parseInt(a.name.match(/\d+/)[0]) - parseInt(b.name.match(/\d+/)[0]));
     populateSessionDropdown();
-    document.getElementById('sessionListStatus').textContent = `${ghSessions.length} session file(s) found in sessions/`;
-  } catch(e) {
-    document.getElementById('sessionListStatus').textContent = 'Error loading sessions';
-  }
+    status.textContent = `${ghSessions.length} session file(s) found in ${c.sessionsPath}/`;
+  } catch(e) { status.textContent = 'Error loading sessions'; }
 }
 
 function populateSessionDropdown() {
   const sel = document.getElementById('sessionSelect');
-  const cur = sel.value;
   sel.innerHTML = '<option value="__manual__">Manual #</option>';
   ghSessions.forEach(f => {
     const num = f.name.match(/\d+/)[0];
     const opt = document.createElement('option');
-    opt.value = f.name;
-    opt.textContent = `Session ${num}`;
+    opt.value = f.name; opt.textContent = `Session ${num}`;
     sel.appendChild(opt);
   });
   const newOpt = document.createElement('option');
-  newOpt.value = '__new__';
-  newOpt.textContent = '＋ New session…';
+  newOpt.value = '__new__'; newOpt.textContent = '＋ New session…';
   sel.appendChild(newOpt);
-  if (cur && sel.querySelector(`option[value="${cur}"]`)) sel.value = cur;
+  syncSessionSelect();
 }
+function targetFilename() {
+  const n = parseInt(document.getElementById('sessionNum').value);
+  return `session-${n > 0 ? n : 1}.md`;
+}
+function syncSessionSelect() {
+  const sel = document.getElementById('sessionSelect');
+  const name = targetFilename();
+  sel.value = sel.querySelector(`option[value="${name}"]`) ? name : '__manual__';
+}
+function onSessionNumInput() { syncSessionSelect(); renderPreview(); }
 
 function onSessionSelectChange(val) {
-  if (val === '__new__') {
-    openNewSessionModal();
-    document.getElementById('sessionSelect').value = '__manual__';
-    return;
-  }
+  if (val === '__new__') { syncSessionSelect(); openNewSessionModal(); return; }
   if (val === '__manual__') return;
-  // Extract session number
-  const m = val.match(/(\d+)/);
-  if (m) document.getElementById('sessionNum').value = m[1];
+  guardDirty(() => loadSessionByName(val), () => syncSessionSelect());
 }
 
-async function loadSessionFromGitHub() {
-  if (!isGhConfigured()) { openSettings(); return; }
-  if (isDirty && entries.length > 0) {
-    pendingSessionLoad = document.getElementById('sessionSelect').value;
-    document.getElementById('dirtyModal').classList.add('open');
-    return;
-  }
-  await doLoadSession();
-}
-
-async function doLoadSession() {
-  const sel = document.getElementById('sessionSelect').value;
-  const num = document.getElementById('sessionNum').value;
-  const filename = (sel && sel !== '__manual__' && sel !== '__new__') ? sel : `session-${num}.md`;
+async function fetchRemoteFile(filename) {
   const c = getGhConfig();
+  const r = await ghFetch(`${contentsUrl(c, filename)}?ref=${encodeURIComponent(c.branch)}`, 'GET');
+  if (r.status === 404) return { missing: true };
+  if (!r.ok) return { error: await ghErrorMessage(r) };
+  const data = await r.json();
+  if (Array.isArray(data)) return { error: `${filename} is a folder` };
+  return { sha: data.sha, content: data.content, encoding: data.encoding };
+}
+
+function loadSessionFromGitHub() {
+  if (!isGhConfigured()) { openSettings(); return; }
+  guardDirty(() => loadSessionByName(targetFilename()));
+}
+
+async function loadSessionByName(filename) {
   showToast('Loading…');
   try {
-    const r = await ghFetch(`https://api.github.com/repos/${c.owner}/${c.repo}/contents/sessions/${filename}?ref=${c.branch}`, 'GET');
-    if (r.status === 404) { showToast(`${filename} not found — starting blank`, 'error'); return; }
-    if (!r.ok) { showToast('Load failed', 'error'); return; }
-    const data = await r.json();
-    currentFileSha = data.sha;
-    const md = decodeBase64Unicode(data.content.replace(/\n/g,''));
+    const f = await fetchRemoteFile(filename);
+    if (f.error) { showToast(f.error, 'error'); syncSessionSelect(); return false; }
+    if (f.missing) { showToast(`${filename} doesn't exist yet — publish to create it`, 'error'); return false; }
+    let md;
+    if (f.content) md = decodeBase64Unicode(f.content.replace(/\s/g, ''));
+    else {
+      // Files over 1MB come back without inline content; use the raw media type
+      const c = getGhConfig();
+      const rr = await fetch(`${contentsUrl(c, filename)}?ref=${encodeURIComponent(c.branch)}`, { cache: 'no-store',
+        headers: { 'Authorization': `Bearer ${getToken()}`, 'Accept': 'application/vnd.github.raw+json' } });
+      md = await rr.text();
+    }
     const m = filename.match(/(\d+)/);
-    if (m) document.getElementById('sessionNum').value = m[1];
-    // update dropdown
-    const selEl = document.getElementById('sessionSelect');
-    if (selEl.querySelector(`option[value="${filename}"]`)) selEl.value = filename;
-    parseMarkdownToEntries(md);
-    setDirty(false);
-    showToast(`Loaded ${filename} ✓`, 'success');
-  } catch(e) {
-    showToast('Load error: ' + e.message, 'error');
-  }
+    if (m) document.getElementById('sessionNum').value = parseInt(m[1]);
+    const ok = parseMarkdownToEntries(md);
+    if (ok) { activeFile = { name: filename, sha: f.sha }; setDirty(false); }
+    syncSessionSelect();
+    if (ok) showToast(`Loaded ${filename} ✓`, 'success');
+    return ok;
+  } catch(e) { showToast('Load error: ' + e.message, 'error'); return false; }
 }
 
 function decodeBase64Unicode(b64) {
@@ -636,62 +882,99 @@ function decodeBase64Unicode(b64) {
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   return new TextDecoder('utf-8').decode(bytes);
 }
+function encodeBase64Unicode(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
 
+// ─── PUBLISH ─────────────────────────────────────────────────────────────────
+let publishing = false;
 async function publishToGitHub() {
   if (!isGhConfigured()) { openSettings(); return; }
-  const num = document.getElementById('sessionNum').value;
-  const selEl = document.getElementById('sessionSelect');
-  const sel = selEl.value;
-  const filename = (sel && sel !== '__manual__' && sel !== '__new__') ? sel : `session-${num}.md`;
-  const md = buildMarkdown();
-  const c = getGhConfig();
-  const encoded = btoa(unescape(encodeURIComponent(md)));
-  const body = {
-    message: `Update ${filename} via CMS`,
-    content: encoded,
-    branch: c.branch
-  };
-  if (currentFileSha) body.sha = currentFileSha;
-  showToast('Publishing…');
+  if (publishing) return;
+  if (!entries.length && !confirm('The editor is empty. Publishing will replace the session file with an empty one. Continue?')) return;
+  publishing = true;
+  const filename = targetFilename();
   try {
-    const r = await ghFetch(`https://api.github.com/repos/${c.owner}/${c.repo}/contents/sessions/${filename}`, 'PUT', body);
-    if (r.ok) {
-      const data = await r.json();
-      currentFileSha = data.content.sha;
-      setDirty(false);
-      // refresh session list in case this was a new file
-      await refreshSessionList();
-      // select the newly published file
-      if (selEl.querySelector(`option[value="${filename}"]`)) selEl.value = filename;
-      showToast(`Published ${filename} ✓`, 'success');
-    } else {
-      const err = await r.json();
-      showToast('Publish failed: ' + (err.message || r.status), 'error');
-    }
-  } catch(e) {
-    showToast('Publish error: ' + e.message, 'error');
-  }
+    showToast('Checking GitHub…');
+    const remote = await fetchRemoteFile(filename);
+    if (remote.error) { showToast(remote.error, 'error'); return; }
+    if (remote.missing) { await putFile(filename, null); return; }
+    if (activeFile && activeFile.name === filename && activeFile.sha === remote.sha) { await putFile(filename, remote.sha); return; }
+    // Remote exists but we did not load that exact version
+    pendingConflict = { filename, sha: remote.sha };
+    const loaded = activeFile && activeFile.name === filename;
+    document.getElementById('conflictTitle').textContent = loaded ? 'Changed on GitHub since you loaded it' : `${filename} already exists`;
+    document.getElementById('conflictMsg').textContent = loaded
+      ? `Someone (or another device) updated ${filename} after you loaded it. Overwriting will replace their version with yours.`
+      : `${filename} already exists in ${getGhConfig().full}, and this editor wasn't loaded from it. Overwriting will replace the existing session with what's in the editor.`;
+    document.getElementById('conflictModal').classList.add('open');
+  } catch(e) { showToast('Publish error: ' + e.message, 'error'); }
+  finally { publishing = false; }
 }
+
+async function putFile(filename, sha) {
+  const c = getGhConfig();
+  const body = { message: `${sha ? 'Update' : 'Add'} ${filename} via Cast Off CMS`, content: encodeBase64Unicode(buildMarkdown()), branch: c.branch };
+  if (sha) body.sha = sha;
+  showToast('Publishing…');
+  const r = await ghFetch(contentsUrl(c, filename), 'PUT', body);
+  if (r.ok) {
+    const data = await r.json();
+    activeFile = { name: filename, sha: data.content.sha };
+    setDirty(false);
+    await refreshSessionList();
+    showToast(`Published ${filename} ✓`, 'success');
+    return true;
+  }
+  const msg = await ghErrorMessage(r);
+  showToast('Publish failed: ' + msg, 'error');
+  if (r.status === 409 || r.status === 422) {
+    // Stale or missing sha: forget it so the next Publish re-checks against GitHub
+    if (activeFile && activeFile.name === filename) activeFile.sha = null;
+  }
+  return false;
+}
+function closeConflict() { pendingConflict = null; document.getElementById('conflictModal').classList.remove('open'); }
+async function conflictOverwrite() {
+  const p = pendingConflict; closeConflict(); if (!p) return;
+  publishing = true;
+  try { await putFile(p.filename, p.sha); } catch(e) { showToast('Publish error: ' + e.message, 'error'); } finally { publishing = false; }
+}
+function conflictDownload() { downloadMarkdown(); }
+async function conflictReload() { const p = pendingConflict; closeConflict(); if (p) await loadSessionByName(p.filename); }
 
 // ─── DIRTY STATE ─────────────────────────────────────────────────────────────
 function setDirty(val) {
   isDirty = val;
   document.getElementById('dirtyIndicator').style.display = val ? 'inline' : 'none';
 }
-
-function openSettings() { loadGhSettings(); document.getElementById('settingsDrawer').classList.add('open'); }
-function closeSettings() { document.getElementById('settingsDrawer').classList.remove('open'); }
-function toggleCheatsheet() { document.getElementById('cheatsheet').classList.toggle('open'); }
-
+// Run `action` now, or after the user confirms discarding unpublished edits.
+function guardDirty(action, onCancel) {
+  if (isDirty && entries.length > 0) {
+    pendingAction = { action, onCancel };
+    document.getElementById('dirtyModal').classList.add('open');
+    return;
+  }
+  action();
+}
 function closeDirtyModal() {
-  pendingSessionLoad = null;
+  const p = pendingAction; pendingAction = null;
   document.getElementById('dirtyModal').classList.remove('open');
+  if (p && p.onCancel) p.onCancel();
 }
 async function confirmDirtyNavigate() {
+  const p = pendingAction; pendingAction = null;
   document.getElementById('dirtyModal').classList.remove('open');
-  await doLoadSession();
-  pendingSessionLoad = null;
+  if (p) { setDirty(false); await p.action(); }
 }
+window.addEventListener('beforeunload', e => { if (isDirty && entries.length) { e.preventDefault(); e.returnValue = ''; } });
+
+function openSettings() { updateRepoUI(); document.getElementById('settingsDrawer').classList.add('open'); }
+function closeSettings() { document.getElementById('settingsDrawer').classList.remove('open'); }
+function toggleCheatsheet() { document.getElementById('cheatsheet').classList.toggle('open'); }
 
 // ─── TOAST ────────────────────────────────────────────────────────────────────
 let toastTimer;
@@ -704,7 +987,53 @@ function showToast(msg, type) {
 }
 
 // ─── EMOJI DATA ───────────────────────────────────────────────────────────────
-const GH_EMOJI = {"100":"💯","grinning":"😀","smiley":"😃","smile":"😄","grin":"😁","laughing":"😆","sweat_smile":"😅","rofl":"🤣","joy":"😂","slightly_smiling_face":"🙂","wink":"😉","blush":"😊","innocent":"😇","heart_eyes":"😍","yum":"😋","stuck_out_tongue_winking_eye":"😜","thinking":"🤔","zipper_mouth_face":"🤐","neutral_face":"😐","smirk":"😏","unamused":"😒","roll_eyes":"🙄","grimacing":"😬","relieved":"😌","pensive":"😔","sleeping":"😴","mask":"😷","sunglasses":"😎","nerd_face":"🤓","confused":"😕","worried":"😟","frowning_face":"☹️","open_mouth":"😮","hushed":"😯","astonished":"😲","flushed":"😳","fearful":"😨","cry":"😢","sob":"😭","scream":"😱","disappointed":"😞","weary":"😩","triumph":"😤","rage":"😡","angry":"😠","skull":"💀","skull_and_crossbones":"☠️","imp":"👿","japanese_ogre":"👹","ghost":"👻","alien":"👽","robot":"🤖","wave":"👋","raised_hand":"✋","ok_hand":"👌","v":"✌️","crossed_fingers":"🤞","metal":"🤘","thumbsup":"👍","thumbsdown":"👎","clap":"👏","raised_hands":"🙌","pray":"🙏","handshake":"🤝","muscle":"💪","eyes":"👀","brain":"🧠","mage":"🧙","fairy":"🧚","vampire":"🧛","elf":"🧝","wolf":"🐺","fox_face":"🦊","lion":"🦁","dragon_face":"🐲","dragon":"🐉","sauropod":"🦕","t-rex":"🦖","fish":"🐟","shark":"🦈","octopus":"🐙","butterfly":"🦋","bug":"🐛","snake":"🐍","frog":"🐸","eagle":"🦅","owl":"🦉","dove":"🕊️","bat":"🦇","spider":"🕷️","scorpion":"🦂","mushroom":"🍄","four_leaf_clover":"🍀","rose":"🌹","skull2":"💀","fire":"🔥","sparkles":"✨","star":"⭐","star2":"🌟","dizzy":"💫","boom":"💥","zap":"⚡","snowflake":"❄️","ocean":"🌊","anchor":"⚓","ship":"🚢","boat":"⛵","rocket":"🚀","airplane":"✈️","compass":"🧭","world_map":"🗺️","mountain":"⛰️","volcano":"🌋","castle":"🏰","crossed_swords":"⚔️","dagger":"🗡️","shield":"🛡️","bow_and_arrow":"🏹","axe":"🪓","hammer":"🔨","pick":"⛏️","gem":"💎","ring":"💍","crown":"👑","trophy":"🏆","moneybag":"💰","coin":"🪙","scroll":"📜","book":"📖","books":"📚","map":"🗺️","pushpin":"📌","key":"🔑","key2":"🗝️","lock":"🔒","unlock":"🔓","candle":"🕯️","lantern":"🏮","flashlight":"🔦","bulb":"💡","magnifying_glass":"🔍","telescope":"🔭","hourglass":"⌛","hourglass_flowing_sand":"⏳","compass2":"🧭","potion":"🧪","crystal_ball":"🔮","magic_wand":"🪄","dice":"🎲","cards":"🃏","chess":"♟️","fleur_de_lis":"⚜️","trident":"🔱","sos":"🆘","warning":"⚠️","no_entry":"⛔","question":"❓","exclamation":"❗","heart":"❤️","orange_heart":"🧡","yellow_heart":"💛","green_heart":"💚","blue_heart":"💙","purple_heart":"💜","black_heart":"🖤","broken_heart":"💔","two_hearts":"💕","sparkling_heart":"💖","tada":"🎉","confetti_ball":"🎊","beer":"🍺","beers":"🍻","wine_glass":"🍷","cocktail":"🍸","tropical_drink":"🍹","skull_crossbones":"☠️","pirate_flag":"🏴‍☠️","rainbow_flag":"🏳️‍🌈","white_flag":"🏳️","black_flag":"🏴","triangular_flag":"🚩","checkered_flag":"🏁","sunny":"☀️","moon":"🌙","cloud":"☁️","rainbow":"🌈","tornado":"🌪️","droplet":"💧","mountain_snow":"🏔️","island":"🏝️","camping":"🏕️","horse":"🐴","unicorn":"🦄","pig":"🐷","cow":"🐮","sheep":"🐑","goat":"🐐","deer":"🦌","bear":"🐻","panda_face":"🐼","koala":"🐨","rabbit":"🐰","hamster":"🐹","cat":"🐱","dog":"🐶","frog2":"🐸","turtle":"🐢","crocodile":"🐊","penguin":"🐧","chicken":"🐔","parrot":"🦜","peacock":"🦚","flamingo":"🦩","seagull":"🦅","whale":"🐳","dolphin":"🐬","seal":"🦭","crab":"🦀","lobster":"🦞","shrimp":"🦐","squid":"🦑","microbe":"🦠","sword":"⚔️","staff":"🪄","map2":"🗺️"};
+// Offline fallback only — the full list is fetched from api.github.com/emojis at startup (see loadGhEmoji)
+let GH_EMOJI = {"100":"💯","grinning":"😀","smiley":"😃","smile":"😄","grin":"😁","laughing":"😆","sweat_smile":"😅","rofl":"🤣","joy":"😂","slightly_smiling_face":"🙂","wink":"😉","blush":"😊","innocent":"😇","heart_eyes":"😍","yum":"😋","stuck_out_tongue_winking_eye":"😜","thinking":"🤔","zipper_mouth_face":"🤐","neutral_face":"😐","smirk":"😏","unamused":"😒","roll_eyes":"🙄","grimacing":"😬","relieved":"😌","pensive":"😔","sleeping":"😴","mask":"😷","sunglasses":"😎","nerd_face":"🤓","confused":"😕","worried":"😟","frowning_face":"☹️","open_mouth":"😮","hushed":"😯","astonished":"😲","flushed":"😳","fearful":"😨","cry":"😢","sob":"😭","scream":"😱","disappointed":"😞","weary":"😩","triumph":"😤","rage":"😡","angry":"😠","skull":"💀","skull_and_crossbones":"☠️","imp":"👿","japanese_ogre":"👹","ghost":"👻","alien":"👽","robot":"🤖","wave":"👋","raised_hand":"✋","ok_hand":"👌","v":"✌️","crossed_fingers":"🤞","metal":"🤘","thumbsup":"👍","thumbsdown":"👎","clap":"👏","raised_hands":"🙌","pray":"🙏","handshake":"🤝","muscle":"💪","eyes":"👀","brain":"🧠","mage":"🧙","fairy":"🧚","vampire":"🧛","elf":"🧝","wolf":"🐺","fox_face":"🦊","lion":"🦁","dragon_face":"🐲","dragon":"🐉","sauropod":"🦕","t-rex":"🦖","fish":"🐟","shark":"🦈","octopus":"🐙","butterfly":"🦋","bug":"🐛","snake":"🐍","frog":"🐸","eagle":"🦅","owl":"🦉","dove":"🕊️","bat":"🦇","spider":"🕷️","scorpion":"🦂","mushroom":"🍄","four_leaf_clover":"🍀","rose":"🌹","fire":"🔥","sparkles":"✨","star":"⭐","star2":"🌟","dizzy":"💫","boom":"💥","zap":"⚡","snowflake":"❄️","ocean":"🌊","anchor":"⚓","ship":"🚢","boat":"⛵","rocket":"🚀","airplane":"✈️","compass":"🧭","world_map":"🗺️","mountain":"⛰️","volcano":"🌋","castle":"🏰","crossed_swords":"⚔️","dagger":"🗡️","shield":"🛡️","bow_and_arrow":"🏹","axe":"🪓","hammer":"🔨","gem":"💎","ring":"💍","crown":"👑","trophy":"🏆","moneybag":"💰","scroll":"📜","book":"📖","books":"📚","pushpin":"📌","key":"🔑","lock":"🔒","unlock":"🔓","flashlight":"🔦","bulb":"💡","telescope":"🔭","hourglass":"⌛","hourglass_flowing_sand":"⏳","crystal_ball":"🔮","fleur_de_lis":"⚜️","sos":"🆘","warning":"⚠️","no_entry":"⛔","question":"❓","exclamation":"❗","heart":"❤️","orange_heart":"🧡","yellow_heart":"💛","green_heart":"💚","blue_heart":"💙","purple_heart":"💜","black_heart":"🖤","broken_heart":"💔","two_hearts":"💕","sparkling_heart":"💖","tada":"🎉","confetti_ball":"🎊","beer":"🍺","beers":"🍻","wine_glass":"🍷","cocktail":"🍸","tropical_drink":"🍹","pirate_flag":"🏴‍☠️","rainbow_flag":"🏳️‍🌈","white_flag":"🏳️","black_flag":"🏴","triangular_flag":"🚩","checkered_flag":"🏁","sunny":"☀️","cloud":"☁️","rainbow":"🌈","tornado":"🌪️","droplet":"💧","mountain_snow":"🏔️","island":"🏝️","camping":"🏕️","horse":"🐴","unicorn":"🦄","pig":"🐷","cow":"🐮","sheep":"🐑","goat":"🐐","deer":"🦌","bear":"🐻","panda_face":"🐼","koala":"🐨","rabbit":"🐰","hamster":"🐹","cat":"🐱","dog":"🐶","turtle":"🐢","crocodile":"🐊","penguin":"🐧","chicken":"🐔","parrot":"🦜","peacock":"🦚","flamingo":"🦩","whale":"🐳","dolphin":"🐬","seal":"🦭","crab":"🦀","lobster":"🦞","shrimp":"🦐","squid":"🦑","microbe":"🦠","crescent_moon":"🌙","game_die":"🎲","black_joker":"🃏","chess_pawn":"♟️","mag":"🔍","izakaya_lantern":"🏮","test_tube":"🧪","trident":"🔱","pick":"⛏️","candle":"🕯️","old_key":"🗝️","magic_wand":"🪄","coin":"🪙"};
+let EMOJI_NAMES = new Map();
+function rebuildEmojiNames() { EMOJI_NAMES = new Map(); for (const [n, c] of Object.entries(GH_EMOJI)) if (!EMOJI_NAMES.has(c)) EMOJI_NAMES.set(c, n); }
+rebuildEmojiNames();
+
+const EMOJI_CACHE_KEY = 'gh_emoji_cache_v1';
+function emojiFromUrl(url) {
+  const m = url.match(/\/unicode\/([0-9a-f-]+)\.png/i);
+  if (!m) return null;
+  let cps = m[1].split('-').map(h => parseInt(h, 16));
+  if (cps.length === 2 && cps[1] === 0x20E3) cps = [cps[0], 0xFE0F, 0x20E3];            // keycaps
+  else if (cps.length === 1 && /\p{Emoji}/u.test(String.fromCodePoint(cps[0])) && !/\p{Emoji_Presentation}/u.test(String.fromCodePoint(cps[0]))) cps.push(0xFE0F); // text-default glyphs
+  return String.fromCodePoint(...cps);
+}
+async function loadGhEmoji() {
+  try {
+    const c = JSON.parse(localStorage.getItem(EMOJI_CACHE_KEY) || 'null');
+    if (c && c.map && Date.now() - c.t < 7 * 86400000) { GH_EMOJI = c.map; rebuildEmojiNames(); return; }
+  } catch(e) {}
+  try {
+    const r = await fetch('https://api.github.com/emojis', { headers: { 'Accept': 'application/vnd.github+json' } });
+    if (!r.ok) return;
+    const data = await r.json();
+    const map = {};
+    for (const [name, url] of Object.entries(data)) { const ch = emojiFromUrl(url); if (ch) map[name] = ch; }
+    if (Object.keys(map).length < 500) return;
+    GH_EMOJI = map; rebuildEmojiNames();
+    try { localStorage.setItem(EMOJI_CACHE_KEY, JSON.stringify({ t: Date.now(), map })); } catch(e) {}
+  } catch(e) { /* keep fallback list */ }
+}
+// Ranked search over shortcodes: exact, prefix, word-prefix, substring
+function searchEmoji(query) {
+  const q = query.trim().toLowerCase().replace(/^:|:$/g, '').replace(/[\s-]+/g, '_');
+  if (!q) return [];
+  const best = new Map();
+  for (const [name, ch] of Object.entries(GH_EMOJI)) {
+    const n = name.toLowerCase();
+    let score = -1;
+    if (n === q) score = 0; else if (n.startsWith(q)) score = 1; else if (n.includes('_' + q)) score = 2; else if (n.includes(q)) score = 3;
+    if (score < 0) continue;
+    const prev = best.get(ch);
+    if (!prev || score < prev.score || (score === prev.score && name.length < prev.len)) best.set(ch, { ch, score, len: name.length });
+  }
+  return [...best.values()].sort((a, b) => a.score - b.score || a.len - b.len).slice(0, 120).map(x => x.ch);
+}
+function emojiTitle(ch) { const n = EMOJI_NAMES.get(ch); return n ? `:${n}:` : ch; }
 const EMOJI_FAVORITES = ['⚓','🏴‍☠️','🗡️','🛡️','🔮','⚔️','🧙','🏰','🌊','🎲','💀','🔥','✨','🐉','🗺️','💎','🪄','🍺','🏹','🎯','🌿','🌙','⭐','🌟','🌺','🦀','🐺','😈','🤔','😵','🤫','😇','🥸','😐','🤮','💰','🗝️','📜','🕯️','⏳','🔔','🏮','💌','🧪','🪝'];
 
 // ─── HELPERS ─────────────────────────────────────────────────────────────────
@@ -972,19 +1301,14 @@ function populateEmojiGrid(emojis, fieldId) {
   if (!grid) return;
   if (!emojis.length) { grid.innerHTML = '<div style="font-size:12px;color:var(--text3);padding:10px;text-align:center;width:100%">No emoji found</div>'; return; }
   grid.innerHTML = emojis.map(em =>
-    `<button class="emoji-btn" onclick="insertEmoji('${em}','${fieldId||''}')" title="${em}">${em}</button>`
+    `<button class="emoji-btn" onclick="insertEmoji('${em}','${fieldId||''}')" title="${emojiTitle(em)}">${em}</button>`
   ).join('');
 }
 
 function filterEmoji(query, fieldId) {
   const q = query.trim().toLowerCase();
   if (!q) { populateEmojiGrid(EMOJI_FAVORITES, fieldId); return; }
-  const results = []; const seen = new Set();
-  for (const [code, char] of Object.entries(GH_EMOJI)) {
-    if (code.includes(q)) { if (!seen.has(char)) { seen.add(char); results.push(char); } }
-    if (results.length >= 80) break;
-  }
-  populateEmojiGrid(results, fieldId);
+  populateEmojiGrid(searchEmoji(q), fieldId);
 }
 
 function clearEmojiSearch(fieldId) {
@@ -1013,7 +1337,7 @@ function populateEmojiFieldGrid(emojis, scope) {
   if (!grid) return;
   if (!emojis.length) { grid.innerHTML = '<div style="font-size:12px;color:var(--text3);padding:10px;text-align:center;width:100%">No emoji found</div>'; return; }
   grid.innerHTML = emojis.map(em =>
-    `<button class="emoji-btn" onclick="selectEmojiField('${em}')" title="${em}">${em}</button>`
+    `<button class="emoji-btn" onclick="selectEmojiField('${em}')" title="${emojiTitle(em)}">${em}</button>`
   ).join('');
 }
 
@@ -1030,12 +1354,7 @@ function selectEmojiField(emoji) {
 function filterEmojiField(query, scope) {
   const q = query.trim().toLowerCase();
   if (!q) { populateEmojiFieldGrid(EMOJI_FAVORITES, scope); return; }
-  const results = []; const seen = new Set();
-  for (const [code, char] of Object.entries(GH_EMOJI)) {
-    if (code.includes(q)) { if (!seen.has(char)) { seen.add(char); results.push(char); } }
-    if (results.length >= 80) break;
-  }
-  populateEmojiFieldGrid(results, scope);
+  populateEmojiFieldGrid(searchEmoji(q), scope);
 }
 
 function clearEmojiFieldSearch(scope) {
@@ -1053,14 +1372,15 @@ function confirmAddEntry() {
   entries.push(entry); closeAddModal(); setDirty(true); selectEntry(entry.id);
 }
 function openNewSessionModal() {
-  document.getElementById('nsNewNum').value = (parseInt(document.getElementById('sessionNum').value)||1)+1;
+  const nums = ghSessions.map(f => parseInt(f.name.match(/\d+/)[0])).concat([parseInt(document.getElementById('sessionNum').value) || 0]);
+  document.getElementById('nsNewNum').value = Math.max(...nums) + 1;
   document.getElementById('nsEntryCount').textContent = entries.length;
   document.getElementById('newSessionModal').classList.add('open');
 }
 function closeNewSessionModal() { document.getElementById('newSessionModal').classList.remove('open'); }
 function confirmNewSession() {
-  document.getElementById('sessionNum').value = parseInt(document.getElementById('nsNewNum').value)||1;
-  entries=[]; selectedId=null; currentFileSha=null;
+  document.getElementById('sessionNum').value = parseInt(document.getElementById('nsNewNum').value)||1; syncSessionSelect();
+  entries=[]; selectedId=null; activeFile=null;
   setDirty(false); closeNewSessionModal(); renderList(); renderEditForm(); renderPreview();
 }
 function deleteEntry(id,e) { e.stopPropagation(); entryToDelete=id; document.getElementById('deleteEntryModal').classList.add('open'); }
@@ -1109,7 +1429,7 @@ function typeTag(type) {
 function renderRendered() {
   const sn = document.getElementById('sessionNum').value;
   const out = document.getElementById('renderedPreview');
-  if (!entries.length) { out.innerHTML='<div style="text-align:center;padding:40px;color:var(--text3)">No entries yet — add some above!</div>'; return; }
+  if (!entries.length) { out.innerHTML='<div style="text-align:center;padding:40px;color:var(--text3)">No entries yet — choose a session to load, or click ＋ Add.</div>'; return; }
   let html='';
   entries.forEach(e=>{
     let inner='';
@@ -1181,9 +1501,14 @@ function downloadMarkdown() {
 
 function handleImport(event) {
   const file = event.target.files[0]; if (!file) return;
-  const m = file.name.match(/session-(\d+)\.md/); if (m) document.getElementById('sessionNum').value = m[1];
+  const m = file.name.match(/session-(\d+)\.md/); if (m) document.getElementById('sessionNum').value = parseInt(m[1]);
   const r = new FileReader();
-  r.onload = e => { parseMarkdownToEntries(e.target.result); event.target.value = ''; };
+  r.onload = e => {
+    guardDirty(() => {
+      if (parseMarkdownToEntries(e.target.result)) { activeFile = null; setDirty(true); syncSessionSelect(); showToast('Imported — not yet published', 'success'); }
+    });
+    event.target.value = '';
+  };
   r.readAsText(file);
 }
 
@@ -1297,15 +1622,14 @@ function parseMarkdownToEntries(md) {
   if (newEntries.length) {
     entries = newEntries;
     selectedId = entries[0].id;
-    currentFileSha = null;
     setDirty(false);
     renderList();
     renderEditForm();
     renderPreview();
-    showToast(`Loaded ${newEntries.length} entries ✓`, 'success');
-  } else {
-    showToast('No valid entries found in file', 'error');
+    return true;
   }
+  showToast('No valid entries found in file', 'error');
+  return false;
 }
 
 // ─── INIT ─────────────────────────────────────────────────────────────────────
@@ -1319,9 +1643,20 @@ function init() {
       document.querySelectorAll('.emoji-field-dropdown.open').forEach(d => d.classList.remove('open'));
     }
   });
-  // Auto-connect if settings exist
-  if (isGhConfigured()) testConnection();
-  else updateConnUI('disconnected','Not configured');
+  document.getElementById('repoMenu').addEventListener('click', onRepoItemClick);
+  document.getElementById('repoList').addEventListener('click', onRepoItemClick);
+  document.addEventListener('click', e => { if (!e.target.closest('.repo-wrap')) document.getElementById('repoMenu').classList.remove('open'); });
+  migrateOldSettings();
+  updateRepoUI(); renderRepoMenu();
+  loadGhEmoji();
+  if (getToken()) {
+    validateStoredToken();
+    if (activeRepoName()) testConnection(); else updateConnUI('disconnected','Pick a repository');
+  } else {
+    updateConnUI('disconnected','Not signed in');
+  }
+  // Demo entries only when nothing is connected, so sample data can never be mistaken for a real session
+  if (getToken() && activeRepoName()) { renderList(); renderEditForm(); renderPreview(); return; }
 
   entries = [
     { id:uid(), type:'recap', date:'Jan 03, 2026', title:'Setting Sail to learn of our Bounties',
