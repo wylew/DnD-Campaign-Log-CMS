@@ -285,6 +285,18 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); co
 .draft-banner.show { display: flex; }
 .draft-banner .btn { padding: 3px 10px; font-size: 12px; }
 
+/* PORTRAITS + CHIPS */
+.portrait-thumb { width: 38px; height: 38px; border-radius: 50%; object-fit: cover; border: 1px solid var(--red); background: var(--bg4); flex-shrink: 0; }
+.rp-char-avatar img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+.chip-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0 8px; font-size: 11px; color: var(--text3); }
+.chip { background: var(--bg4); border: 1px solid var(--border); color: var(--text2); border-radius: 12px; padding: 2px 10px; font-size: 12px; cursor: pointer; }
+.chip:hover { border-color: var(--accent); }
+.chip.on { background: #1a3a5c; border-color: var(--accent); color: var(--accent); }
+.portrait-row { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-bottom: 1px solid var(--border); font-size: 13px; color: var(--text); }
+.portrait-row:last-child { border-bottom: none; }
+.portrait-row .pname { flex: 1; }
+.portrait-row .pfile { font-size: 11px; color: var(--text3); }
+
 /* TOAST */
 .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%) translateY(60px); background: var(--bg3); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 16px; font-size: 13px; color: var(--text); z-index: 200; transition: transform 0.25s ease, opacity 0.25s ease; opacity: 0; pointer-events: none; white-space: nowrap; }
 .toast.show { transform: translateX(-50%) translateY(0); opacity: 1; }
@@ -326,6 +338,7 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); co
   <button class="btn" onclick="openSettings()" title="GitHub account and repositories">⚙️</button>
 </div>
 
+<datalist id="rosterList"></datalist>
 <div class="draft-banner" id="draftBanner"><span id="draftMsg"></span><button class="btn" onclick="restoreDraft()">Restore draft</button><button class="btn" onclick="discardDraft()">Discard</button></div>
 
 <div class="layout">
@@ -407,6 +420,17 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); co
       </div>
       <p class="hint-text" id="sessionListStatus">Select a repository to list its sessions.</p>
       <div class="btn-row"><button class="btn" onclick="testConnection()">↻ Reconnect / refresh sessions</button></div>
+    </div>
+    <div class="drawer-section">
+      <div class="drawer-section-title">Portraits</div>
+      <div class="repo-list" id="portraitList"><div class="hint-text" style="padding:10px">Connect to a repository to manage portraits.</div></div>
+      <div class="form-group">
+        <label class="form-label">Add or replace a portrait</label>
+        <input class="form-input" id="portraitName" list="rosterList" placeholder="Character name (must match exactly)">
+        <input type="file" id="portraitFile" accept="image/*" style="font-size:12px;color:var(--text2);margin-top:6px">
+      </div>
+      <div class="btn-row"><button class="btn btn-accent" onclick="uploadPortrait()">↑ Upload portrait</button></div>
+      <p class="hint-text" id="portraitStatus">Images are resized to 512px and saved to portraits/ with portraits.json updated (two commits).</p>
     </div>
     <div class="drawer-section">
       <div class="drawer-section-title">Your repositories</div>
@@ -558,6 +582,12 @@ let ghUser = null;            // login of the signed-in user
 let allRepos = [];
 let repoProbe = {};           // full_name -> true/false (has a sessions folder with session-N.md)
 let pendingConflict = null;
+const CAMPAIGN_FILE = 'campaign.md';
+let pageMode = 'session';      // 'session' | 'campaign'
+let portraitMap = {};
+let portraitsSha = null;
+const portraitBlobs = {};     // filename -> object URL
+const portraitLoading = new Set();
 
 // ─── STORAGE HELPERS ─────────────────────────────────────────────────────────
 function lsGet(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch(e) { return d; } }
@@ -608,7 +638,11 @@ function getGhConfig() {
            sessionsPath: (st.sessionsPath || 'sessions').replace(/^\/+|\/+$/g, ''), token: getToken() };
 }
 function isGhConfigured() { const c = getGhConfig(); return !!(c.owner && c.repo && c.token); }
+function rootUrl(c, path) {
+  return `https://api.github.com/repos/${c.owner}/${c.repo}/contents/` + path.split('/').map(encodeURIComponent).join('/');
+}
 function contentsUrl(c, filename) {
+  if (filename === CAMPAIGN_FILE) return rootUrl(c, CAMPAIGN_FILE);
   const base = `https://api.github.com/repos/${c.owner}/${c.repo}/contents`;
   const dir = c.sessionsPath ? c.sessionsPath.split('/').map(encodeURIComponent).join('/') : '';
   const path = [dir, filename ? encodeURIComponent(filename) : ''].filter(Boolean).join('/');
@@ -702,6 +736,7 @@ async function testConnection() {
       if (info.permissions && info.permissions.push === false) { updateConnUI('disconnected', 'Read-only access'); showToast('You only have read access to this repo', 'error'); return false; }
       updateConnUI('connected', c.full);
       await refreshSessionList();
+      loadPortraits();
       return true;
     }
     updateConnUI('disconnected', r.status === 401 ? 'Token rejected' : 'No access');
@@ -795,7 +830,8 @@ function activateRepo(full, defaultBranch) {
     if (!known) saveRepoSettings(full, { branch: defaultBranch || 'main' });
     lsSet('gh_active_repo', full);
     pushRecent(full);
-    entries = []; selectedId = null; activeFile = null; setDirty(false);
+    Object.values(portraitBlobs).forEach(u => URL.revokeObjectURL(u)); Object.keys(portraitBlobs).forEach(k => delete portraitBlobs[k]); portraitMap = {};
+    pageMode = 'session'; entries = []; selectedId = null; activeFile = null; setDirty(false);
     document.getElementById('sessionNum').value = 1;
     ghSessions = []; populateSessionDropdown();
     renderList(); renderEditForm(); renderPreview(); hideDraftBanner();
@@ -838,7 +874,7 @@ async function refreshSessionList() {
 
 function populateSessionDropdown() {
   const sel = document.getElementById('sessionSelect');
-  sel.innerHTML = '<option value="__manual__">Manual #</option>';
+  sel.innerHTML = '<option value="__manual__">Manual #</option><option value="__campaign__">📖 Campaign Details</option>';
   ghSessions.forEach(f => {
     const num = f.name.match(/\d+/)[0];
     const opt = document.createElement('option');
@@ -851,19 +887,28 @@ function populateSessionDropdown() {
   syncSessionSelect();
 }
 function targetFilename() {
+  if (pageMode === 'campaign') return CAMPAIGN_FILE;
   const n = parseInt(document.getElementById('sessionNum').value);
   return `session-${n > 0 ? n : 1}.md`;
 }
 function syncSessionSelect() {
   const sel = document.getElementById('sessionSelect');
   const name = targetFilename();
-  sel.value = sel.querySelector(`option[value="${name}"]`) ? name : '__manual__';
+  const want = pageMode === 'campaign' ? '__campaign__' : name;
+  sel.value = sel.querySelector(`option[value="${want}"]`) ? want : '__manual__';
+  document.getElementById('sessionNum').disabled = pageMode === 'campaign';
+  document.getElementById('editFormTitle').dataset.page = pageMode;
+}
+function switchToSessionMode() {
+  pageMode = 'session'; entries = []; selectedId = null; activeFile = null; setDirty(false);
+  renderList(); renderEditForm(); renderPreview(); syncSessionSelect(); hideDraftBanner();
 }
 function onSessionNumInput() { syncSessionSelect(); renderPreview(); }
 
 function onSessionSelectChange(val) {
   if (val === '__new__') { syncSessionSelect(); openNewSessionModal(); return; }
-  if (val === '__manual__') return;
+  if (val === '__manual__') { if (pageMode === 'campaign') guardDirty(() => switchToSessionMode(), () => syncSessionSelect()); return; }
+  if (val === '__campaign__') { guardDirty(() => loadSessionByName(CAMPAIGN_FILE), () => syncSessionSelect()); return; }
   guardDirty(() => loadSessionByName(val), () => syncSessionSelect());
 }
 
@@ -887,6 +932,11 @@ async function loadSessionByName(filename) {
   try {
     const f = await fetchRemoteFile(filename);
     if (f.error) { showToast(f.error, 'error'); syncSessionSelect(); return false; }
+    if (f.missing && filename === CAMPAIGN_FILE) {
+      pageMode = 'campaign'; activeFile = null; entries = [{ id: uid(), type: 'text', title: 'Campaign Details', content: '' }];
+      selectedId = entries[0].id; setDirty(false); renderList(); renderEditForm(); renderPreview(); syncSessionSelect();
+      showToast('No campaign.md yet — started a new one; publish to create it', 'success'); return true;
+    }
     if (f.missing) { showToast(`${filename} doesn't exist yet — publish to create it`, 'error'); return false; }
     let md;
     if (f.content) md = decodeBase64Unicode(f.content.replace(/\s/g, ''));
@@ -897,10 +947,10 @@ async function loadSessionByName(filename) {
         headers: { 'Authorization': `Bearer ${getToken()}`, 'Accept': 'application/vnd.github.raw+json' } });
       md = await rr.text();
     }
-    const m = filename.match(/(\d+)/);
+    const m = filename === CAMPAIGN_FILE ? null : filename.match(/(\d+)/);
     if (m) document.getElementById('sessionNum').value = parseInt(m[1]);
     const ok = parseMarkdownToEntries(md);
-    if (ok) { activeFile = { name: filename, sha: f.sha }; setDirty(false); }
+    if (ok) { pageMode = filename === CAMPAIGN_FILE ? 'campaign' : 'session'; activeFile = { name: filename, sha: f.sha }; setDirty(false); }
     syncSessionSelect();
     if (ok) { showToast(`Loaded ${filename} ✓`, 'success'); checkDraft(); }
     return ok;
@@ -977,6 +1027,165 @@ async function conflictOverwrite() {
 function conflictDownload() { downloadMarkdown(); }
 async function conflictReload() { const p = pendingConflict; closeConflict(); if (p) await loadSessionByName(p.filename); }
 
+// ─── PORTRAITS & CHARACTER ROSTER ────────────────────────────────────────────
+function rosterNames() {
+  const set = new Set(Object.keys(portraitMap));
+  entries.forEach(e => { if (e.type === 'character' && e.name && e.name.trim()) set.add(e.name.trim()); });
+  return [...set].sort((a, b) => a.localeCompare(b));
+}
+function refreshRosterList() {
+  const dl = document.getElementById('rosterList');
+  if (dl) dl.innerHTML = rosterNames().map(n => `<option value="${esc(n)}">`).join('');
+}
+async function loadPortraits() {
+  if (!isGhConfigured()) return;
+  const c = getGhConfig();
+  portraitMap = {}; portraitsSha = null;
+  try {
+    const r = await ghFetch(`${rootUrl(c, 'portraits.json')}?ref=${encodeURIComponent(c.branch)}`, 'GET');
+    if (r.ok) {
+      const d = await r.json();
+      portraitsSha = d.sha;
+      try { portraitMap = JSON.parse(decodeBase64Unicode(d.content.replace(/\s/g, ''))) || {}; } catch(e) { portraitMap = {}; }
+    }
+  } catch(e) {}
+  renderPortraitList(); refreshRosterList(); renderPreview();
+  if (selectedId) renderEditForm();
+}
+function portraitSrc(name) {
+  const file = name && portraitMap[name.trim()];
+  if (!file) return '';
+  if (portraitBlobs[file]) return portraitBlobs[file];
+  if (!portraitLoading.has(file) && isGhConfigured()) {
+    portraitLoading.add(file);
+    const c = getGhConfig();
+    fetch(`${rootUrl(c, 'portraits/' + file)}?ref=${encodeURIComponent(c.branch)}`, { cache: 'no-store',
+      headers: { 'Authorization': `Bearer ${getToken()}`, 'Accept': 'application/vnd.github.raw+json' } })
+      .then(r => r.ok ? r.blob() : null)
+      .then(b => { if (b) { portraitBlobs[file] = URL.createObjectURL(b); refreshPortraitViews(); } })
+      .catch(() => {}).finally(() => portraitLoading.delete(file));
+  }
+  return '';
+}
+function refreshPortraitViews() { renderPreview(); renderPortraitList(); updatePortraitThumb(); }
+function updatePortraitThumb() {
+  const el = document.getElementById('fe-portrait'); if (!el) return;
+  const e = entries.find(x => x.id === selectedId); if (!e) return;
+  const src = portraitSrc(e.name);
+  el.style.visibility = src ? 'visible' : 'hidden';
+  if (src) el.src = src;
+}
+function renderPortraitList() {
+  const el = document.getElementById('portraitList'); if (!el) return;
+  const names = Object.keys(portraitMap);
+  if (!isGhConfigured()) { el.innerHTML = '<div class="hint-text" style="padding:10px">Connect to a repository to manage portraits.</div>'; return; }
+  if (!names.length) { el.innerHTML = '<div class="hint-text" style="padding:10px">No portraits.json entries yet.</div>'; return; }
+  el.innerHTML = names.map(n => {
+    const src = portraitSrc(n);
+    return `<div class="portrait-row"><img class="portrait-thumb" ${src ? `src="${src}"` : 'style="visibility:hidden"'} alt=""><span class="pname">${esc(n)}<div class="pfile">${esc(portraitMap[n])}</div></span><button class="btn" style="padding:3px 9px;font-size:12px" data-name="${esc(n)}" onclick="deletePortrait(this)">Delete</button></div>`;
+  }).join('');
+}
+function safeFileStem(name) { return name.replace(/[^A-Za-z0-9 _-]/g, '').trim().replace(/\s+/g, '_') || 'portrait'; }
+function resizeToJpeg(file, max = 512) {
+  return new Promise((resolve, reject) => {
+    const img = new Image(); const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height));
+      const cv = document.createElement('canvas'); cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+      const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height); ctx.drawImage(img, 0, 0, cv.width, cv.height);
+      URL.revokeObjectURL(url);
+      cv.toBlob(b => b ? resolve(b) : reject(new Error('Could not encode image')), 'image/jpeg', 0.86);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Not a readable image')); };
+    img.src = url;
+  });
+}
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => { const fr = new FileReader(); fr.onload = () => resolve(String(fr.result).split(',')[1]); fr.onerror = reject; fr.readAsDataURL(blob); });
+}
+async function getRemoteSha(c, path) {
+  const r = await ghFetch(`${rootUrl(c, path)}?ref=${encodeURIComponent(c.branch)}`, 'GET');
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(await ghErrorMessage(r));
+  return (await r.json()).sha;
+}
+// Read-modify-write portraits.json against GitHub's latest version (retries once on a stale sha)
+async function updatePortraitsJson(c, mutate, message) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const r = await ghFetch(`${rootUrl(c, 'portraits.json')}?ref=${encodeURIComponent(c.branch)}`, 'GET');
+    let map = {}, sha;
+    if (r.ok) { const d = await r.json(); sha = d.sha; try { map = JSON.parse(decodeBase64Unicode(d.content.replace(/\s/g, ''))) || {}; } catch(e) { map = {}; } }
+    else if (r.status !== 404) throw new Error(await ghErrorMessage(r));
+    mutate(map);
+    const body = { message, content: encodeBase64Unicode(JSON.stringify(map, null, 4) + '\n'), branch: c.branch };
+    if (sha) body.sha = sha;
+    const w = await ghFetch(rootUrl(c, 'portraits.json'), 'PUT', body);
+    if (w.ok) { portraitMap = map; portraitsSha = (await w.json()).content.sha; return; }
+    if (w.status !== 409 && w.status !== 422) throw new Error(await ghErrorMessage(w));
+  }
+  throw new Error('portraits.json kept changing on GitHub — try again');
+}
+async function uploadPortrait() {
+  const status = document.getElementById('portraitStatus');
+  if (!isGhConfigured()) { status.textContent = 'Connect to a repository first.'; return; }
+  const name = document.getElementById('portraitName').value.trim();
+  const file = document.getElementById('portraitFile').files[0];
+  if (!name) { status.textContent = 'Enter the character name exactly as it appears in entries.'; return; }
+  if (!file) { status.textContent = 'Choose an image file.'; return; }
+  const c = getGhConfig();
+  try {
+    status.textContent = 'Resizing…';
+    const blob = await resizeToJpeg(file);
+    const fname = portraitMap[name] || `${safeFileStem(name)}.jpg`;
+    const path = `portraits/${fname}`;
+    status.textContent = 'Uploading image…';
+    const sha = await getRemoteSha(c, path);
+    const body = { message: `${sha ? 'Replace' : 'Add'} portrait for ${name} via Cast Off CMS`, content: await blobToBase64(blob), branch: c.branch };
+    if (sha) body.sha = sha;
+    const r = await ghFetch(rootUrl(c, path), 'PUT', body);
+    if (!r.ok) throw new Error(await ghErrorMessage(r));
+    status.textContent = 'Updating portraits.json…';
+    await updatePortraitsJson(c, m => { m[name] = fname; }, `Map portrait for ${name} via Cast Off CMS`);
+    if (portraitBlobs[fname]) URL.revokeObjectURL(portraitBlobs[fname]);
+    portraitBlobs[fname] = URL.createObjectURL(blob);
+    document.getElementById('portraitName').value = ''; document.getElementById('portraitFile').value = '';
+    status.textContent = `Saved portrait for ${name} ✓`;
+    refreshRosterList(); refreshPortraitViews(); showToast(`Portrait saved for ${name}`, 'success');
+  } catch(e) { status.textContent = 'Upload failed: ' + e.message; showToast('Portrait upload failed', 'error'); }
+}
+async function deletePortrait(btn) {
+  const name = btn.dataset.name;
+  if (btn.dataset.armed !== '1') { btn.dataset.armed = '1'; btn.textContent = 'Confirm?'; setTimeout(() => { if (btn.isConnected) { btn.dataset.armed = ''; btn.textContent = 'Delete'; } }, 3000); return; }
+  const c = getGhConfig(); const status = document.getElementById('portraitStatus');
+  const fname = portraitMap[name];
+  try {
+    status.textContent = 'Updating portraits.json…';
+    await updatePortraitsJson(c, m => { delete m[name]; }, `Remove portrait mapping for ${name} via Cast Off CMS`);
+    if (fname && !Object.values(portraitMap).includes(fname)) {
+      const sha = await getRemoteSha(c, `portraits/${fname}`);
+      if (sha) await ghFetch(rootUrl(c, `portraits/${fname}`), 'DELETE', { message: `Delete portrait image for ${name} via Cast Off CMS`, sha, branch: c.branch });
+    }
+    status.textContent = `Removed ${name} ✓`;
+    refreshRosterList(); refreshPortraitViews(); if (selectedId) renderEditForm();
+  } catch(e) { status.textContent = 'Delete failed: ' + e.message; }
+}
+function charChipsHtml(entry) {
+  const names = rosterNames();
+  if (!names.length) return '';
+  const on = new Set((entry.characters || '').split(',').map(x => x.trim()).filter(Boolean));
+  return `<div class="chip-row">Quick add: ${names.map(n => `<button type="button" class="chip${on.has(n) ? ' on' : ''}" data-name="${esc(n)}" onclick="toggleCharChip(this.dataset.name)">${esc(n)}</button>`).join('')}</div>`;
+}
+function toggleCharChip(name) {
+  const entry = entries.find(e => e.id === selectedId); if (!entry) return;
+  const list = (entry.characters || '').split(',').map(x => x.trim()).filter(Boolean);
+  const i = list.indexOf(name);
+  if (i >= 0) list.splice(i, 1); else list.push(name);
+  entry.characters = list.join(', ');
+  const inp = document.getElementById('fe-characters'); if (inp) inp.value = entry.characters;
+  const row = document.querySelector('.chip-row'); if (row) row.outerHTML = charChipsHtml(entry);
+  setDirty(true); renderList(); renderPreview();
+}
+
 // ─── REVIEW (diff + commit message) ──────────────────────────────────────────
 let pendingReview = null;
 function lineDiff(a, b) {
@@ -1022,7 +1231,7 @@ function openReview(filename, sha, remoteText) {
   const none = sha && !adds && !dels;
   document.getElementById('reviewDiff').innerHTML = none ? '<div class="diff-line diff-ctx">No changes — the file on GitHub already matches.</div>' : html;
   document.getElementById('reviewSummary').textContent = !sha ? `New file in ${c.full}: ${d.length} lines` : `${adds} line(s) added, ${dels} removed`;
-  document.getElementById('reviewFile').textContent = `${c.sessionsPath}/${filename}`;
+  document.getElementById('reviewFile').textContent = filename === CAMPAIGN_FILE ? filename : `${c.sessionsPath}/${filename}`;
   document.getElementById('reviewBranch').textContent = c.branch;
   document.getElementById('commitMsg').value = `${sha ? 'Update' : 'Add'} ${filename} via Cast Off CMS`;
   pendingReview = { filename, sha };
@@ -1350,15 +1559,17 @@ function renderEditForm() {
     firstRow = `<div class="form-group"><label class="form-label">From</label><input class="form-input" id="fe-from" value="${escHtml(entry.from)}" placeholder="New Haven" oninput="updateField('from',this.value)"></div><div class="form-group"><label class="form-label">To</label><input class="form-input" id="fe-to" value="${escHtml(entry.to)}" placeholder="Traitor Joe's" oninput="updateField('to',this.value)"></div>`;
     otherFields = `<div class="form-row"><div class="form-group"><label class="form-label">Characters</label><input class="form-input" id="fe-characters" value="${escHtml(entry.characters)}" placeholder="Luigi, Clovis..." oninput="updateField('characters',this.value)"></div><div class="form-group" style="flex:0 0 120px"><label class="form-label">Date</label><input class="form-input" id="fe-date" value="${escHtml(entry.date)}" placeholder="Jan 03, 2026" oninput="updateField('date',this.value)"></div></div>${richField('fe-content','Journey Notes',entry.content,85)}`;
   } else if (entry.type==='character') {
-    firstRow = `<div class="form-group"><label class="form-label">Name</label><input class="form-input" id="fe-name" value="${escHtml(entry.name)}" placeholder="Character name..." oninput="updateField('name',this.value)"></div>`;
+    firstRow = `<div class="form-group" style="flex:1"><label class="form-label">Name</label><div style="display:flex;gap:10px;align-items:center"><img class="portrait-thumb" id="fe-portrait" alt="" style="visibility:hidden"><input class="form-input" id="fe-name" list="rosterList" value="${escHtml(entry.name)}" placeholder="Character name (matches portraits.json)" oninput="updateField('name',this.value);updatePortraitThumb()"></div></div>`;
     otherFields = `<div class="form-row">
       <div class="form-group" style="flex:0 0 auto"><label class="form-label">Emoji</label><div class="emoji-field-wrap"><button class="emoji-field-btn" id="fe-emoji-btn" onclick="toggleEmojiFieldDrop('fe-emoji-drop','character',event)" title="Pick emoji">${escHtml(entry.emoji||'🧙')}<span class="emoji-field-caret">▾</span></button><div class="emoji-field-dropdown" id="fe-emoji-drop"><div class="emoji-search-row"><input class="emoji-search-input" id="emojiFieldSearch_character" type="text" placeholder="Search…" oninput="filterEmojiField(this.value,'character')" autocomplete="off"><button class="emoji-search-clear" onclick="clearEmojiFieldSearch('character')">✕</button></div><div class="emoji-grid" id="emojiFieldGrid_character"></div></div></div></div>
       <div class="form-group" style="flex:0 0 140px"><label class="form-label">Date</label><input class="form-input" id="fe-date" value="${escHtml(entry.date)}" placeholder="Jan 03, 2026" oninput="updateField('date',this.value)"></div>
     </div>${richField('fe-content','Description',entry.content,110)}`;
   }
 
+  if (entry.type === 'location' || entry.type === 'travel') otherFields = charChipsHtml(entry) + otherFields;
   const emojiSection = ''; // emoji now lives inside each RTE toolbar dropdown
 
+  setTimeout(updatePortraitThumb, 0);
   ea.innerHTML = `<div class="edit-form" id="editForm"><div class="form-row"><div class="form-group" style="flex:0 0 150px"><label class="form-label">Entry Type</label><select class="form-select" onchange="changeType(this.value)">${['recap','text','quote','conversation','location','travel','character'].map(t=>`<option value="${t}" ${t===entry.type?'selected':''}>${t.charAt(0).toUpperCase()+t.slice(1)}</option>`).join('')}</select></div>${firstRow}</div>${otherFields}</div>`;
 
   // Focus tracking
@@ -1502,7 +1713,7 @@ function openNewSessionModal() {
 }
 function closeNewSessionModal() { document.getElementById('newSessionModal').classList.remove('open'); }
 function confirmNewSession() {
-  document.getElementById('sessionNum').value = parseInt(document.getElementById('nsNewNum').value)||1; syncSessionSelect();
+  pageMode = 'session'; document.getElementById('sessionNum').value = parseInt(document.getElementById('nsNewNum').value)||1; syncSessionSelect();
   entries=[]; selectedId=null; activeFile=null;
   setDirty(false); closeNewSessionModal(); renderList(); renderEditForm(); renderPreview(); checkDraft();
 }
@@ -1539,6 +1750,8 @@ function renderMarkdown(text) {
     .replace(/~~(.+?)~~/g,'<del>$1</del>').replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>').replace(/\*(.+?)\*/g,'<em>$1</em>')
     .replace(/`(.+?)`/g,'<code style="background:var(--bg4);padding:1px 4px;border-radius:3px;font-size:11px">$1</code>')
     .replace(/^> (.+)$/gm,'<blockquote style="border-left:2px solid var(--border);padding-left:8px;color:var(--text3);margin:4px 0">$1</blockquote>')
+    .replace(/^[-*] \[( |x|X)\]\s+(.+)$/gm,(m0,c,t)=>`<li style="list-style:none;margin-left:-14px">${c===' '?'☐':'☑'} ${t}</li>`)
+    .replace(/^- (.+)$/gm,'<li>$1</li>')
     .replace(/^\* (.+)$/gm,'<li>$1</li>').replace(/^1\. (.+)$/gm,'<li>$1</li>')
     .replace(/(<li>.*<\/li>)/gs,'<ul style="padding-left:16px">$1</ul>')
     .replace(/\n\n+/g,'</p><p>').replace(/\n/g,'<br>')
@@ -1571,7 +1784,7 @@ function renderRendered() {
     } else if (e.type==='travel') {
       inner=`<div class="rp-travel">${typeTag('travel')}<div style="flex:1"><div class="rp-travel-route"><span class="rp-travel-from">⛵ ${escHtml(e.from||'?')}</span><span class="rp-travel-arrow"> → </span><span class="rp-travel-to">${escHtml(e.to||'?')}</span></div>${e.content?`<div class="rp-travel-body">${renderMarkdown(e.content)}</div>`:''}</div></div>`;
     } else if (e.type==='character') {
-      inner=`<div class="rp-char">${typeTag('character')}<div style="display:flex;gap:12px;width:100%"><div class="rp-char-avatar">${e.emoji||'🧙'}</div><div><div class="rp-char-name">${escHtml(e.name||'Character')}</div>${e.date?`<div style="font-size:11px;color:var(--text3)">${escHtml(e.date)}</div>`:''}<div class="rp-char-body">${renderMarkdown(e.content)}</div></div></div></div>`;
+      inner=`<div class="rp-char">${typeTag('character')}<div style="display:flex;gap:12px;width:100%"><div class="rp-char-avatar">${portraitSrc(e.name) ? `<img src="${portraitSrc(e.name)}" alt="">` : (e.emoji||'🧙')}</div><div><div class="rp-char-name">${escHtml(e.name||'Character')}</div>${e.date?`<div style="font-size:11px;color:var(--text3)">${escHtml(e.date)}</div>`:''}<div class="rp-char-body">${renderMarkdown(e.content)}</div></div></div></div>`;
     }
     html+=`<div class="rp-entry-wrap" data-entry-id="${e.id}" style="margin-bottom:10px">${inner}</div>`;
   });
@@ -1615,10 +1828,9 @@ function buildMarkdown() { return entries.map(e=>buildEntryMarkdown(e)).join('\n
 
 // ─── DOWNLOAD & IMPORT ────────────────────────────────────────────────────────
 function downloadMarkdown() {
-  const n=document.getElementById('sessionNum').value;
   const blob=new Blob([buildMarkdown()],{type:'text/markdown'});
   const url=URL.createObjectURL(blob);
-  const a=document.createElement('a'); a.href=url; a.download=`session-${n}.md`; a.click();
+  const a=document.createElement('a'); a.href=url; a.download=targetFilename(); a.click();
   URL.revokeObjectURL(url);
 }
 
@@ -1674,8 +1886,7 @@ function parseMarkdownToEntries(md) {
 
     // Find the type: line (first line matching, case-insensitive)
     const typeMatch = block.match(/^type\s*:\s*(.+)$/im);
-    if (!typeMatch) return;
-    const type = typeMatch[1].trim().toLowerCase();
+    const type = typeMatch ? typeMatch[1].trim().toLowerCase() : 'text';   // the site treats typeless blocks as text
     if (!TYPE_DEFAULTS[type]) return;
 
     const entry = { id: uid(), type };
@@ -1696,7 +1907,7 @@ function parseMarkdownToEntries(md) {
     // Build a regex that matches any known field key (case-insensitive)
     // We'll extract them from the full block text
     // Remove the type: line first
-    let remaining = block.replace(/^type\s*:\s*.+$/im, '').trim();
+    let remaining = typeMatch ? block.replace(/^type\s*:\s*.+$/im, '').trim() : block;
 
     // Extract each known field greedily — match "Key: value" up to next known key or end
     // Build alternation of all field names
@@ -1733,6 +1944,7 @@ function parseMarkdownToEntries(md) {
 
     entry.content = contentLines.join('\n').trim();
 
+    if (!typeMatch && !entry.title && (!entry.content || /^[-\s]*$/.test(entry.content))) return;   // stray separators
     // Fill in defaults for any missing fields
     const defaults = TYPE_DEFAULTS[type] || {};
     for (const k in defaults) {
