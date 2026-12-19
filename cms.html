@@ -1777,7 +1777,8 @@ function renderRendered() {
       inner=`<div class="rp-quote">${typeTag('quote')}<div class="rp-quote-text">${escHtml(e.content||'...')}</div>${e.author?`<div class="rp-quote-author">— ${escHtml(e.author)}</div>`:''}</div>`;
     } else if (e.type==='conversation') {
       const lines=(e.content||'').split('\n').filter(Boolean);
-      const lh=lines.map(l=>{const m=l.match(/^\s*([^:]+?)\s*:\s*(.*)$/);return m?`<div class="rp-convo-line"><span class="rp-convo-speaker">${escHtml(m[1])}:</span><span class="rp-convo-text">${escHtml(m[2])}</span></div>`:`<div class="rp-convo-line"><span class="rp-convo-text">${escHtml(l)}</span></div>`;}).join('');
+      let prevSpeaker=null;
+      const lh=lines.map(l=>{const m=l.match(/^\s*([^:]+?)\s*:\s*(.*)$/);if(m){const same=prevSpeaker===m[1];prevSpeaker=m[1];return `<div class="rp-convo-line"${same?' style="margin-top:-3px"':''}><span class="rp-convo-speaker">${same?'':escHtml(m[1])+':'}</span><span class="rp-convo-text">${escHtml(m[2])}</span></div>`;}prevSpeaker=null;return `<div class="rp-convo-line"><span class="rp-convo-text">${escHtml(l)}</span></div>`;}).join('');
       inner=`<div class="rp-conversation">${typeTag('conversation')}${e.date?`<div style="font-size:11px;color:var(--text3);margin-bottom:8px">${escHtml(e.date)}</div>`:''}${lh}</div>`;
     } else if (e.type==='location') {
       inner=`<div class="rp-location">${typeTag('location')}<div class="rp-location-name">${e.emoji||'📍'} ${escHtml(e.name||'Location')}</div>${e.characters?`<div style="font-size:11px;color:var(--text3);margin-bottom:6px">Characters: ${escHtml(e.characters)}</div>`:''}<div class="rp-card-body">${renderMarkdown(e.content)}</div></div>`;
